@@ -136,43 +136,53 @@ pub fn persist(
     }
 }
 
-/// Reads every whitelisted device file, keeping the newest `updatedAt` per
-/// `deviceId`. Unparseable files are skipped (and reported via `warn`).
-pub fn read_device_files(dir: &Path) -> Vec<DeviceRecord> {
+/// Reads every whitelisted device file across `dirs`, keeping the newest
+/// `updatedAt` per `deviceId`. The TUI passes the local data dir plus the
+/// netdisk mirror dir (M5): this host's own record and the copies other hosts
+/// mirrored into the shared folder merge into one fleet, and a host whose
+/// record exists in both places collapses to the newer one.
+pub fn read_device_files_from(dirs: &[&Path]) -> Vec<DeviceRecord> {
     let mut by_device: std::collections::HashMap<String, (i64, DeviceRecord)> =
         std::collections::HashMap::new();
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return Vec::new(),
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
-        if !is_valid_device_file_name(name) {
-            continue;
-        }
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_str::<DeviceRecord>(&content) else {
-            eprintln!("[tokenmon] skipping unparseable device file: {}", path.display());
-            continue;
-        };
-        let updated_at = chrono::DateTime::parse_from_rfc3339(&record.updated_at)
-            .map(|dt| dt.timestamp_millis())
-            .unwrap_or(0);
-        match by_device.get(&record.device_id) {
-            Some((existing_ms, _)) if *existing_ms >= updated_at => continue,
-            _ => {
-                by_device.insert(record.device_id.clone(), (updated_at, record));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !is_valid_device_file_name(name) {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(record) = serde_json::from_str::<DeviceRecord>(&content) else {
+                eprintln!("[tokenmon] skipping unparseable device file: {}", path.display());
+                continue;
+            };
+            let updated_at = chrono::DateTime::parse_from_rfc3339(&record.updated_at)
+                .map(|dt| dt.timestamp_millis())
+                .unwrap_or(0);
+            match by_device.get(&record.device_id) {
+                Some((existing_ms, _)) if *existing_ms >= updated_at => continue,
+                _ => {
+                    by_device.insert(record.device_id.clone(), (updated_at, record));
+                }
             }
         }
     }
     let mut records: Vec<DeviceRecord> = by_device.into_values().map(|(_, r)| r).collect();
     records.sort_by(|a, b| a.device_id.cmp(&b.device_id));
     records
+}
+
+/// Reads every whitelisted device file in one directory (see
+/// `read_device_files_from` for the shared semantics).
+pub fn read_device_files(dir: &Path) -> Vec<DeviceRecord> {
+    read_device_files_from(&[dir])
 }
 
 #[cfg(test)]
@@ -256,6 +266,25 @@ mod tests {
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].device_id, "host-a");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_merges_dirs_and_dedups_across_them() {
+        let local = temp_dir("union-local");
+        let shared = temp_dir("union-shared");
+        // This host's own record exists in both places; the shared folder also
+        // carries another host's mirror. The union must keep one host-a (the
+        // newer one) and both host-a/host-b.
+        write_device_file(&record("host-a", "2026-08-25T03:00:00.000Z"), &local).unwrap();
+        write_device_file(&record("host-a", "2026-08-25T01:00:00.000Z"), &shared).unwrap();
+        write_device_file(&record("host-b", "2026-08-25T02:00:00.000Z"), &shared).unwrap();
+        let read = read_device_files_from(&[&local, &shared]);
+        assert_eq!(read.len(), 2, "host-a deduped across dirs");
+        let a = read.iter().find(|r| r.device_id == "host-a").unwrap();
+        assert_eq!(a.updated_at, "2026-08-25T03:00:00.000Z", "newest wins across dirs");
+        assert!(read.iter().any(|r| r.device_id == "host-b"));
+        let _ = fs::remove_dir_all(&local);
+        let _ = fs::remove_dir_all(&shared);
     }
 
     #[test]

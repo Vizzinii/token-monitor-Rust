@@ -17,7 +17,7 @@ use crate::aggregate::{aggregate_records, Aggregate, DeviceRow, FleetPeriods};
 use crate::config::Config;
 use crate::record::{DeviceRecord, Period};
 use crate::scan::collect_device_record;
-use crate::store::{self, MirrorOutcome, read_device_files};
+use crate::store::{self, MirrorOutcome};
 
 /// Poll cadence for key events; keeps the keys responsive between scans.
 const EVENT_POLL: Duration = Duration::from_millis(250);
@@ -178,7 +178,13 @@ where
         }
     }
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let records = read_device_files(&cfg.data_dir);
+    // The fleet is the local data dir plus the shared netdisk mirror dir
+    // (when configured): other hosts' records arrive through the mirror.
+    let mut dirs: Vec<&std::path::Path> = vec![cfg.data_dir.as_path()];
+    if let Some(netdisk) = cfg.netdisk_dir.as_deref() {
+        dirs.push(netdisk);
+    }
+    let records = store::read_device_files_from(&dirs);
     app.aggregate = Some(aggregate_records(&records, now_ms));
     app.next_scan_at = Instant::now() + app.interval;
 }
@@ -241,17 +247,33 @@ fn render(frame: &mut Frame, app: &App) {
 
 fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::layout::Rect) {
     let title = format!("{} · {}", app.view.label(), app.period.label());
+    if agg.devices.is_empty() {
+        let empty = Paragraph::new("no device records found — run `tokenmon collect --once` or wait for the next scan")
+            .block(Block::default().borders(Borders::ALL).title(title));
+        frame.render_widget(empty, area);
+        return;
+    }
     match app.view {
         View::Hosts => {
             let gray = Style::default().fg(Color::DarkGray);
             let now_ms = chrono::Utc::now().timestamp_millis();
-            let rows = agg.devices.iter().map(|d| {
+            // Busiest host first; tie-break keeps the order stable between ticks.
+            let mut rows: Vec<&DeviceRow> = agg.devices.iter().collect();
+            rows.sort_by(|a, b| {
+                app.device_period(b)
+                    .total_tokens
+                    .cmp(&app.device_period(a).total_tokens)
+                    .then_with(|| a.device_id.cmp(&b.device_id))
+            });
+            let row_total: i64 = rows.iter().map(|d| app.device_period(d).total_tokens).sum();
+            let table_rows = rows.into_iter().map(|d| {
                 let period = app.device_period(d);
                 let mut row = Row::new(vec![
                     Cell::from(display_name(d)),
                     Cell::from(fmt_tokens(period.total_tokens)),
                     Cell::from(format!("{:.6}", period.cost_usd)),
                     Cell::from(age_str(&d.updated_at, now_ms)),
+                    Cell::from(share_bar(period.total_tokens, row_total, 12)),
                 ]);
                 if d.today_expired {
                     row = row.style(gray);
@@ -259,16 +281,17 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 row
             });
             let table = Table::new(
-                rows,
+                table_rows,
                 [
                     Constraint::Length(24),
                     Constraint::Length(14),
                     Constraint::Length(14),
                     Constraint::Length(16),
+                    Constraint::Length(12),
                 ],
             )
             .header(
-                Row::new(vec!["host", "tokens", "costUsd", "updated"])
+                Row::new(vec!["host", "tokens", "costUsd", "updated", "share"])
                     .style(Style::default().add_modifier(Modifier::BOLD)),
             )
             .block(Block::default().borders(Borders::ALL).title(title));
@@ -293,7 +316,7 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 Row::new(vec![
                     Cell::from(key.clone()),
                     Cell::from(fmt_tokens(*tokens)),
-                    Cell::from(share),
+                    Cell::from(format!("{} {}", share, share_bar(*tokens, total, 10))),
                 ])
             });
             let table = Table::new(
@@ -301,7 +324,7 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 [
                     Constraint::Length(28),
                     Constraint::Length(14),
-                    Constraint::Length(8),
+                    Constraint::Length(22),
                 ],
             )
             .header(
@@ -320,6 +343,18 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
             frame.render_widget(table, area);
         }
     }
+}
+
+/// Text bar of `width` cells showing `tokens/total` as a share, e.g. the
+/// per-row 柱状图 column: `███░░░░░░░`.
+fn share_bar(tokens: i64, total: i64, width: usize) -> String {
+    let fill = if total > 0 {
+        ((tokens.max(0) as f64 / total as f64) * width as f64).round() as usize
+    } else {
+        0
+    };
+    let fill = fill.min(width);
+    "█".repeat(fill) + &"░".repeat(width - fill)
 }
 
 fn display_name(row: &DeviceRow) -> String {
@@ -370,6 +405,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     fn fake_record(device_id: &str, updated_at: &str, today_ends_at: &str) -> DeviceRecord {
         DeviceRecord {
@@ -414,6 +450,22 @@ mod tests {
             data_dir: dir,
             ..Default::default()
         }
+    }
+
+    /// A config whose netdisk mirror dir exists and is separate from the data
+    /// dir — the "two machines, one shared folder" layout of M5.
+    fn cfg_with_netdisk(name: &str) -> (Config, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("tokenmon-tui-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let netdisk = std::env::temp_dir().join(format!("tokenmon-tui-netdisk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&netdisk);
+        std::fs::create_dir_all(&netdisk).unwrap();
+        let cfg = Config {
+            data_dir: dir,
+            netdisk_dir: Some(netdisk.clone()),
+            ..Default::default()
+        };
+        (cfg, netdisk)
     }
 
     fn test_app(aggregate: Option<Aggregate>) -> App {
@@ -582,5 +634,89 @@ mod tests {
         assert_eq!(fmt_tokens(1_000), "1,000");
         assert_eq!(fmt_tokens(49_339_887), "49,339,887");
         assert_eq!(fmt_tokens(-12_345), "-12,345");
+    }
+
+    #[test]
+    fn fleet_reads_netdisk_mirror_and_includes_remote_host() {
+        // host-b is the "other machine": it exists only as a mirror file in
+        // the shared netdisk dir, never in this host's local data dir.
+        let (cfg, netdisk) = cfg_with_netdisk("fleetunion");
+        std::fs::write(
+            netdisk.join("host-b.json"),
+            serde_json::to_string(&fake_record(
+                "host-b",
+                "2026-08-25T09:59:00.000Z",
+                "2026-08-26T00:00:00.000Z",
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut app = test_app(None);
+        refresh_with(&cfg, &mut app, |_| {
+            Ok(fake_record("host-a", "2026-08-25T10:00:00.000Z", "2026-08-26T00:00:00.000Z"))
+        });
+        let agg = app.aggregate.as_ref().expect("aggregate built");
+        assert_eq!(agg.devices.len(), 2, "self + remote host via mirror");
+        assert_eq!(agg.totals.today.total_tokens, 200, "remote host counted in fleet totals");
+        assert_eq!(agg.totals.month.total_tokens, 2000);
+        let buffer = render_to_buffer(&app, 100, 12);
+        let text = buffer_text(&buffer);
+        assert!(text.contains("host-b"), "remote host row rendered:\n{text}");
+        assert!(text.contains("today 200"), "fleet header includes remote host:\n{text}");
+        let _ = std::fs::remove_dir_all(&cfg.data_dir);
+        let _ = std::fs::remove_dir_all(&netdisk);
+    }
+
+    #[test]
+    fn stale_remote_host_shows_minutes_ago() {
+        let (cfg, netdisk) = cfg_with_netdisk("stale");
+        // The remote host's last mirror is 5 minutes old — the "offline side".
+        let five_min_ago = (chrono::Utc::now() - chrono::Duration::minutes(5))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        std::fs::write(
+            netdisk.join("host-b.json"),
+            serde_json::to_string(&fake_record("host-b", &five_min_ago, "2026-08-26T00:00:00.000Z"))
+                .unwrap(),
+        )
+        .unwrap();
+        let mut app = test_app(None);
+        refresh_with(&cfg, &mut app, |_| {
+            Ok(fake_record("host-a", &five_min_ago, "2026-08-26T00:00:00.000Z"))
+        });
+        let buffer = render_to_buffer(&app, 100, 12);
+        let text = buffer_text(&buffer);
+        assert!(text.contains("5m ago"), "stale host shows minutes ago:\n{text}");
+        let _ = std::fs::remove_dir_all(&cfg.data_dir);
+        let _ = std::fs::remove_dir_all(&netdisk);
+    }
+
+    #[test]
+    fn hosts_view_sorts_busiest_host_first() {
+        let mut agg = acceptance_aggregate();
+        if let Some(device) = agg.devices.iter_mut().find(|d| d.device_id == "host-b") {
+            device.today.total_tokens = 1000;
+        }
+        let app = test_app(Some(agg));
+        let buffer = render_to_buffer(&app, 100, 12);
+        let y_a = find_row_with(&buffer, "host-a").expect("host-a row");
+        let y_b = find_row_with(&buffer, "host-b").expect("host-b row");
+        assert!(y_b < y_a, "busier host must render first");
+    }
+
+    #[test]
+    fn empty_fleet_renders_guidance_message() {
+        let app = test_app(Some(Aggregate::default()));
+        let buffer = render_to_buffer(&app, 100, 8);
+        let text = buffer_text(&buffer);
+        assert!(text.contains("no device records found"), "guidance shown:\n{text}");
+    }
+
+    #[test]
+    fn hosts_view_renders_share_bar_column() {
+        let app = test_app(Some(acceptance_aggregate()));
+        let buffer = render_to_buffer(&app, 100, 12);
+        let text = buffer_text(&buffer);
+        assert!(text.contains('█'), "share bar rendered in hosts view:\n{text}");
+        assert!(text.contains('░'), "share bar has empty cells:\n{text}");
     }
 }

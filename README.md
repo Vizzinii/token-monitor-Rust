@@ -5,7 +5,7 @@ each host's AI-tool token usage via
 [tokscale-core](https://github.com/Javis603/tokscale), write one JSON record
 per host, aggregate a shared directory, and show a multi-host TUI.
 
-Status: **M4 (netdisk mirroring)** — see [PLAN.md](PLAN.md) for the milestone plan.
+Status: **M5 (multi-host verification)** — see [PLAN.md](PLAN.md) for the milestone plan.
 
 ## Usage
 
@@ -45,6 +45,28 @@ record is already written and stays authoritative.
 
 Without `TOKENMON_NETDISK_DIR` set, no mirror directory is created and no
 extra writes happen.
+
+## Multi-host deployment
+
+One shared netdisk folder + one `tokenmon` per machine is the whole setup:
+
+1. On every machine, set `TOKENMON_NETDISK_DIR` to the same synced folder
+   (e.g. `D:\BaiduSync\devices` on each host).
+2. Run `tokenmon tui` (or schedule `tokenmon collect --once`).
+
+The TUI aggregates the local devices folder **and** the shared netdisk folder:
+its own record plus every other host's mirrored file. Each host appears as one
+row (newest `updatedAt` wins if a host is reachable through both paths), and
+its today/month windows count into the fleet totals only while they are open.
+The host table sorts by usage and shows a share bar, so the busiest machine is
+on top.
+
+Freshness is shown per host as "X s/m/h/d ago" from that host's `updatedAt`.
+A host whose last write is old (machine off, netdisk not syncing) still keeps
+its allTime contribution — only its expired today/month windows drop out —
+and its row renders grayed. A brand-new `tui` on the receiving side picks up
+another host's row on the next 60s scan, once the sync client has delivered
+the file.
 
 ### Clients that need a manual sync
 
