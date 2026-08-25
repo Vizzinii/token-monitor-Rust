@@ -18,7 +18,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: tokenmon <collect --once [--clients a,b] [--since YYYY-MM-DD] | tui [--interval SECS]>".to_string()
+    "usage: tokenmon <collect --once [--clients a,b] [--since YYYY-MM-DD] | tui [--interval SECS]>\n       (no arguments opens the TUI — handy for double-clicking the exe)".to_string()
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -89,6 +89,19 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    // Double-click convenience: with no arguments, open the TUI directly
+    // instead of printing usage and letting the console window close in a
+    // flash. On failure, wait for a key so the error stays readable.
+    if argv.is_empty() {
+        let args = Args {
+            subcommand: "tui".to_string(),
+            once: false,
+            clients: None,
+            since: None,
+            interval_secs: DEFAULT_INTERVAL_SECS,
+        };
+        return run_tui(&args, true);
+    }
     match parse_args(&argv) {
         Err(message) => {
             eprintln!("[tokenmon] {message}");
@@ -96,13 +109,23 @@ fn main() -> ExitCode {
         }
         Ok(args) => match args.subcommand.as_str() {
             "collect" => run_collect(&args),
-            "tui" => run_tui(&args),
+            "tui" => run_tui(&args, false),
             other => {
                 eprintln!("[tokenmon] unknown subcommand: {other}\n{}", usage());
                 ExitCode::FAILURE
             }
         },
     }
+}
+
+/// Waits for a key press when the process was launched by double-clicking the
+/// exe (a console window closes as soon as the process exits). Reading stdin
+/// returns immediately on EOF, so piped/scripted runs never hang.
+fn pause_for_user() {
+    use std::io::Read;
+    println!("\n[tokenmon] press Enter to exit…");
+    let mut buf = [0u8; 1];
+    let _ = std::io::stdin().lock().read(&mut buf);
 }
 
 fn run_collect(args: &Args) -> ExitCode {
@@ -182,12 +205,15 @@ fn run_collect(args: &Args) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_tui(args: &Args) -> ExitCode {
+fn run_tui(args: &Args, pause_on_error: bool) -> ExitCode {
     let cfg = config::load(args.clients.clone(), args.since.clone());
     match tui::run(cfg, args.interval_secs) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("[tokenmon] {message}");
+            if pause_on_error {
+                pause_for_user();
+            }
             ExitCode::FAILURE
         }
     }

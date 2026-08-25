@@ -10,9 +10,13 @@ Status: **M5 (multi-host verification)** — see [PLAN.md](PLAN.md) for the mile
 ## Usage
 
 ```text
+tokenmon                  # no arguments: open the TUI (double-click friendly)
 tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]
 tokenmon tui [--interval SECS]   # q quit · r refresh · tab view · 1/2/3 period
 ```
+
+Double-clicking the exe opens the TUI directly (the console window stays open;
+`q` quits). Run from a terminal when you want the CLI forms above.
 
 `collect --once` writes `devices/<deviceId>.json` under `%APPDATA%\tokenmon\`
 (Windows) or `~/.config/tokenmon/` (elsewhere); the TUI reuses the same
