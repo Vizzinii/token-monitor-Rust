@@ -11,10 +11,12 @@ Status: **M1 (collection loop)** — see [PLAN.md](PLAN.md) for the milestone pl
 
 ```text
 tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]
+tokenmon tui [--interval SECS]        # q quit · r refresh · auto-scan every 60s
 ```
 
-Writes `devices/<deviceId>.json` under `%APPDATA%\tokenmon\` (Windows) or
-`~/.config/tokenmon/` (elsewhere).
+`collect --once` writes `devices/<deviceId>.json` under `%APPDATA%\tokenmon\`
+(Windows) or `~/.config/tokenmon/` (elsewhere); the TUI reuses the same
+collection path and rewrites the file on every tick.
 
 Environment:
 

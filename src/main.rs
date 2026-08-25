@@ -1,20 +1,24 @@
-//! tokenmon CLI — M1: `collect --once` writes one device record per host.
+//! tokenmon CLI — M1: `collect --once`; M2: `tui` (60s tick, q/r keys).
 
 use std::process::ExitCode;
 
 use tokenmon::config;
 use tokenmon::scan::collect_device_record;
 use tokenmon::store::write_device_file;
+use tokenmon::tui;
+
+const DEFAULT_INTERVAL_SECS: u64 = 60;
 
 struct Args {
     subcommand: String,
     once: bool,
     clients: Option<Vec<String>>,
     since: Option<String>,
+    interval_secs: u64,
 }
 
 fn usage() -> String {
-    "usage: tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]".to_string()
+    "usage: tokenmon <collect --once [--clients a,b] [--since YYYY-MM-DD] | tui [--interval SECS]>".to_string()
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -26,6 +30,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         once: false,
         clients: None,
         since: None,
+        interval_secs: DEFAULT_INTERVAL_SECS,
     };
     let mut rest = argv[1..].iter();
     while let Some(flag) = rest.next() {
@@ -60,37 +65,73 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                         .clone(),
                 });
             }
+            "--interval" => {
+                let value = match inline_value {
+                    Some(v) => v,
+                    None => rest
+                        .next()
+                        .ok_or_else(|| "--interval requires a value".to_string())?
+                        .clone(),
+                };
+                let secs: u64 = value
+                    .parse()
+                    .map_err(|_| format!("--interval must be a number of seconds: {value}"))?;
+                if secs == 0 {
+                    return Err("--interval must be at least 1 second".to_string());
+                }
+                args.interval_secs = secs;
+            }
             other => return Err(format!("unknown flag: {other}\n{}", usage())),
         }
     }
     Ok(args)
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    match run(argv).await {
-        Ok(()) => ExitCode::SUCCESS,
+    match parse_args(&argv) {
         Err(message) => {
             eprintln!("[tokenmon] {message}");
             ExitCode::FAILURE
         }
+        Ok(args) => match args.subcommand.as_str() {
+            "collect" => run_collect(&args),
+            "tui" => run_tui(&args),
+            other => {
+                eprintln!("[tokenmon] unknown subcommand: {other}\n{}", usage());
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 
-async fn run(argv: Vec<String>) -> Result<(), String> {
-    let args = parse_args(&argv)?;
-    if args.subcommand != "collect" {
-        return Err(usage());
-    }
+fn run_collect(args: &Args) -> ExitCode {
     if !args.once {
-        return Err("collect currently supports only --once (interval runs arrive in M2)".to_string());
+        eprintln!("[tokenmon] collect currently supports only --once (interval runs arrive with the TUI)");
+        return ExitCode::FAILURE;
     }
-
     let cfg = config::load(args.clients.clone(), args.since.clone());
-    let record = collect_device_record(&cfg).await?;
-    let path = write_device_file(&record, &cfg.data_dir)
-        .map_err(|e| format!("could not write {}: {e}", cfg.data_dir.display()))?;
+    let rt = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("[tokenmon] tokio runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let record = match rt.block_on(collect_device_record(&cfg)) {
+        Ok(record) => record,
+        Err(err) => {
+            eprintln!("[tokenmon] {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = match write_device_file(&record, &cfg.data_dir) {
+        Ok(path) => path,
+        Err(err) => {
+            eprintln!("[tokenmon] could not write {}: {err}", cfg.data_dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
 
     println!(
         "device {} host={} platform={}",
@@ -122,5 +163,16 @@ async fn run(argv: Vec<String>) -> Result<(), String> {
         record.all_time.clients.len()
     );
     println!("written {}", path.display());
-    Ok(())
+    ExitCode::SUCCESS
+}
+
+fn run_tui(args: &Args) -> ExitCode {
+    let cfg = config::load(args.clients.clone(), args.since.clone());
+    match tui::run(cfg, args.interval_secs) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("[tokenmon] {message}");
+            ExitCode::FAILURE
+        }
+    }
 }
