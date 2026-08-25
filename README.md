@@ -11,16 +11,21 @@ Status: **M1 (collection loop)** — see [PLAN.md](PLAN.md) for the milestone pl
 
 ```text
 tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]
-tokenmon tui [--interval SECS]        # q quit · r refresh · auto-scan every 60s
+tokenmon tui [--interval SECS]   # q quit · r refresh · tab view · 1/2/3 period
 ```
 
 `collect --once` writes `devices/<deviceId>.json` under `%APPDATA%\tokenmon\`
 (Windows) or `~/.config/tokenmon/` (elsewhere); the TUI reuses the same
-collection path and rewrites the file on every tick.
+collection path, rewrites the file on every tick, and aggregates every device
+file in the folder into a fleet view. `Tab` cycles hosts / by-client /
+by-model; `1`/`2`/`3` switch the today/month/allTime window. Hosts whose
+today window has ended are excluded from the fleet totals and rendered
+grayed out.
 
 Environment:
 
 - `TOKENMON_ALL_TIME_SINCE` — all-time window epoch (default `2024-01-01`)
+- `TOKENMON_DATA_DIR` — override the devices directory (tests / shared folders)
 - `TOKENMON_NETDISK_DIR` — optional netdisk mirror directory (M4)
 
 ## Semantics notes

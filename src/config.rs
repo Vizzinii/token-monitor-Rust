@@ -94,6 +94,12 @@ pub fn load(cli_clients: Option<Vec<String>>, cli_since: Option<String>) -> Conf
     let netdisk_dir = std::env::var_os("TOKENMON_NETDISK_DIR")
         .map(PathBuf::from)
         .filter(|dir| !dir.as_os_str().is_empty());
+    // TOKENMON_DATA_DIR overrides where device records are read/written —
+    // used for tests and for pointing several instances at one shared folder.
+    let data_dir = std::env::var_os("TOKENMON_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(default_data_dir);
     let all_time_since = cli_since
         .filter(|s| !s.is_empty())
         .or_else(|| {
@@ -103,7 +109,7 @@ pub fn load(cli_clients: Option<Vec<String>>, cli_since: Option<String>) -> Conf
         })
         .unwrap_or_else(|| DEFAULT_ALL_TIME_SINCE.to_string());
     Config {
-        data_dir: default_data_dir(),
+        data_dir,
         netdisk_dir,
         all_time_since,
         clients: cli_clients,
