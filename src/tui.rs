@@ -17,7 +17,7 @@ use crate::aggregate::{aggregate_records, Aggregate, DeviceRow, FleetPeriods};
 use crate::config::Config;
 use crate::record::{DeviceRecord, Period};
 use crate::scan::collect_device_record;
-use crate::store::{read_device_files, write_device_file};
+use crate::store::{self, MirrorOutcome, read_device_files};
 
 /// Poll cadence for key events; keeps the keys responsive between scans.
 const EVENT_POLL: Duration = Duration::from_millis(250);
@@ -163,8 +163,13 @@ where
 {
     match scan(cfg) {
         Ok(record) => {
-            app.status = match write_device_file(&record, &cfg.data_dir) {
-                Ok(_) => format!("updated {}", Local::now().format("%H:%M:%S")),
+            let now = Local::now().format("%H:%M:%S");
+            app.status = match store::persist(&record, &cfg.data_dir, cfg.netdisk_dir.as_deref()) {
+                Ok((_, MirrorOutcome::Written)) => format!("updated {now} · mirrored"),
+                Ok((_, MirrorOutcome::Failed(msg))) => {
+                    format!("updated {now} · mirror failed: {msg}")
+                }
+                Ok(_) => format!("updated {now}"),
                 Err(err) => format!("scan ok, write failed: {err}"),
             };
         }
@@ -481,6 +486,24 @@ mod tests {
         refresh_with(&cfg, &mut app, |_| Err("tokscale exploded".to_string()));
         assert!(app.status.contains("scan failed: tokscale exploded"));
         let _ = std::fs::remove_dir_all(&cfg.data_dir);
+    }
+
+    #[test]
+    fn refresh_reports_mirror_failure_without_failing_scan() {
+        let mut cfg = cfg_with_temp_dir("mirrorfail");
+        let netdisk = std::env::temp_dir().join(format!("tokenmon-tui-net-{}", std::process::id()));
+        let _ = std::fs::remove_file(&netdisk);
+        std::fs::write(&netdisk, "not a directory").unwrap();
+        cfg.netdisk_dir = Some(netdisk.clone());
+        let mut app = test_app(None);
+        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", "2026-08-26T00:00:00.000Z")));
+        // A broken mirror must surface in the status line without failing the
+        // tick: the local write stands and the aggregate still builds.
+        assert!(app.status.contains("mirror failed"), "status: {}", app.status);
+        assert!(!app.status.contains("scan failed"));
+        assert!(app.aggregate.is_some());
+        let _ = std::fs::remove_dir_all(&cfg.data_dir);
+        let _ = std::fs::remove_file(&netdisk);
     }
 
     #[test]

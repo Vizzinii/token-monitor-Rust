@@ -5,7 +5,7 @@ each host's AI-tool token usage via
 [tokscale-core](https://github.com/Javis603/tokscale), write one JSON record
 per host, aggregate a shared directory, and show a multi-host TUI.
 
-Status: **M1 (collection loop)** — see [PLAN.md](PLAN.md) for the milestone plan.
+Status: **M4 (netdisk mirroring)** — see [PLAN.md](PLAN.md) for the milestone plan.
 
 ## Usage
 
@@ -27,6 +27,38 @@ Environment:
 - `TOKENMON_ALL_TIME_SINCE` — all-time window epoch (default `2024-01-01`)
 - `TOKENMON_DATA_DIR` — override the devices directory (tests / shared folders)
 - `TOKENMON_NETDISK_DIR` — optional netdisk mirror directory (M4)
+
+## Netdisk mirroring
+
+When `TOKENMON_NETDISK_DIR` points at a synced folder (Baidu Sync, OneDrive,
+…), every collection tick also writes `<deviceId>.json` there — the same
+filename and content as the local copy — so another host can aggregate it from
+the shared folder. Both `collect --once` and the TUI do this after the local
+write succeeds.
+
+The mirror write is throttled: it is skipped when the content is unchanged and
+the last mirror write was under 5 minutes ago, so the file doubles as a
+liveness heartbeat without hammering the sync client on every 60s tick. The
+mirror file is written atomically (`tmp` + rename) with 3 retries for transient
+lockups by the sync client. A mirror failure only logs a warning — the local
+record is already written and stays authoritative.
+
+Without `TOKENMON_NETDISK_DIR` set, no mirror directory is created and no
+extra writes happen.
+
+### Clients that need a manual sync
+
+Cursor and Antigravity only publish usable data after a sync step, and v1 does
+not trigger it automatically. If you track those clients, run the sync yourself
+(periodically, or before checking the TUI):
+
+```text
+tokscale sync              # Cursor
+tokscale antigravity sync  # Antigravity
+```
+
+Until the first sync succeeds, those clients read as 0 — that is expected, not
+a collection bug.
 
 ## Semantics notes
 

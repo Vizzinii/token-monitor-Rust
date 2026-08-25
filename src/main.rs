@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use tokenmon::config;
 use tokenmon::scan::collect_device_record;
-use tokenmon::store::write_device_file;
+use tokenmon::store::{self, MirrorOutcome};
 use tokenmon::tui;
 
 const DEFAULT_INTERVAL_SECS: u64 = 60;
@@ -125,13 +125,29 @@ fn run_collect(args: &Args) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let path = match write_device_file(&record, &cfg.data_dir) {
-        Ok(path) => path,
+    let (path, mirror) = match store::persist(&record, &cfg.data_dir, cfg.netdisk_dir.as_deref()) {
+        Ok(pair) => pair,
         Err(err) => {
             eprintln!("[tokenmon] could not write {}: {err}", cfg.data_dir.display());
             return ExitCode::FAILURE;
         }
     };
+    match &mirror {
+        MirrorOutcome::Written => {
+            let target = cfg
+                .netdisk_dir
+                .as_ref()
+                .expect("Written implies a configured netdisk dir")
+                .join(format!("{}.json", record.device_id));
+            println!("mirrored {}", target.display());
+        }
+        // Unchanged / NotConfigured are success paths; Failed logs only, the
+        // local write stands (hard rule 4).
+        MirrorOutcome::Failed(msg) => {
+            eprintln!("[tokenmon] netdisk mirror failed (local write kept): {msg}");
+        }
+        _ => {}
+    }
 
     println!(
         "device {} host={} platform={}",
