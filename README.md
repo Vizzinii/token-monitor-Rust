@@ -64,8 +64,7 @@ The TUI aggregates the local devices folder **and** the shared netdisk folder:
 its own record plus every other host's mirrored file. Each host appears as one
 row (newest `updatedAt` wins if a host is reachable through both paths), and
 its today/month windows count into the fleet totals only while they are open.
-The host table sorts by usage and shows a share bar, so the busiest machine is
-on top.
+The host table sorts by usage, so the busiest machine is on top.
 
 Freshness is shown per host as "X s/m/h/d ago" from that host's `updatedAt`.
 A host whose last write is old (machine off, netdisk not syncing) still keeps

@@ -265,7 +265,6 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                     .cmp(&app.device_period(a).total_tokens)
                     .then_with(|| a.device_id.cmp(&b.device_id))
             });
-            let row_total: i64 = rows.iter().map(|d| app.device_period(d).total_tokens).sum();
             let table_rows = rows.into_iter().map(|d| {
                 let period = app.device_period(d);
                 let mut row = Row::new(vec![
@@ -273,7 +272,6 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                     Cell::from(fmt_tokens(period.total_tokens)),
                     Cell::from(format!("{:.6}", period.cost_usd)),
                     Cell::from(age_str(&d.updated_at, now_ms)),
-                    Cell::from(share_bar(period.total_tokens, row_total, 12)),
                 ]);
                 if d.today_expired {
                     row = row.style(gray);
@@ -287,11 +285,10 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                     Constraint::Length(14),
                     Constraint::Length(14),
                     Constraint::Length(16),
-                    Constraint::Length(12),
                 ],
             )
             .header(
-                Row::new(vec!["host", "tokens", "costUsd", "updated", "share"])
+                Row::new(vec!["host", "tokens", "costUsd", "updated"])
                     .style(Style::default().add_modifier(Modifier::BOLD)),
             )
             .block(Block::default().borders(Borders::ALL).title(title));
@@ -316,7 +313,7 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 Row::new(vec![
                     Cell::from(key.clone()),
                     Cell::from(fmt_tokens(*tokens)),
-                    Cell::from(format!("{} {}", share, share_bar(*tokens, total, 10))),
+                    Cell::from(share),
                 ])
             });
             let table = Table::new(
@@ -324,7 +321,7 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 [
                     Constraint::Length(28),
                     Constraint::Length(14),
-                    Constraint::Length(22),
+                    Constraint::Length(8),
                 ],
             )
             .header(
@@ -343,18 +340,6 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
             frame.render_widget(table, area);
         }
     }
-}
-
-/// Text bar of `width` cells showing `tokens/total` as a share, e.g. the
-/// per-row 柱状图 column: `███░░░░░░░`.
-fn share_bar(tokens: i64, total: i64, width: usize) -> String {
-    let fill = if total > 0 {
-        ((tokens.max(0) as f64 / total as f64) * width as f64).round() as usize
-    } else {
-        0
-    };
-    let fill = fill.min(width);
-    "█".repeat(fill) + &"░".repeat(width - fill)
 }
 
 fn display_name(row: &DeviceRow) -> String {
@@ -709,14 +694,5 @@ mod tests {
         let buffer = render_to_buffer(&app, 100, 8);
         let text = buffer_text(&buffer);
         assert!(text.contains("no device records found"), "guidance shown:\n{text}");
-    }
-
-    #[test]
-    fn hosts_view_renders_share_bar_column() {
-        let app = test_app(Some(acceptance_aggregate()));
-        let buffer = render_to_buffer(&app, 100, 12);
-        let text = buffer_text(&buffer);
-        assert!(text.contains('█'), "share bar rendered in hosts view:\n{text}");
-        assert!(text.contains('░'), "share bar has empty cells:\n{text}");
     }
 }
