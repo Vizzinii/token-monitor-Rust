@@ -15,6 +15,7 @@ use tokio::runtime::Runtime;
 
 use crate::aggregate::{aggregate_records, Aggregate, DeviceRow, FleetPeriods};
 use crate::config::Config;
+use crate::format::{age_str, fmt_tokens};
 use crate::record::{DeviceRecord, Period};
 use crate::scan::collect_device_record;
 use crate::store::{self, MirrorOutcome};
@@ -301,6 +302,10 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
             } else {
                 &period.models
             };
+            // The by-model view shows each model's cost share (tokscale's
+            // per-model cost, custom pricing included); clients have no
+            // per-client cost to show.
+            let show_cost = app.view == View::Models;
             let mut entries: Vec<(&String, &i64)> = map.iter().collect();
             entries.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
             let total = period.total_tokens;
@@ -310,31 +315,42 @@ fn render_view(frame: &mut Frame, app: &App, agg: &Aggregate, area: ratatui::lay
                 } else {
                     "-".to_string()
                 };
-                Row::new(vec![
+                let mut cells = vec![
                     Cell::from(key.clone()),
                     Cell::from(fmt_tokens(*tokens)),
-                    Cell::from(share),
-                ])
+                ];
+                if show_cost {
+                    cells.push(Cell::from(format!(
+                        "{:.6}",
+                        period.model_costs.get(key).copied().unwrap_or(0.0)
+                    )));
+                }
+                cells.push(Cell::from(share));
+                Row::new(cells)
             });
+            let mut constraints = vec![Constraint::Length(28), Constraint::Length(12)];
+            if show_cost {
+                constraints.push(Constraint::Length(10));
+            }
+            constraints.push(Constraint::Length(8));
+            let mut headers = vec![
+                if app.view == View::Clients {
+                    "client"
+                } else {
+                    "model"
+                },
+                "tokens",
+            ];
+            if show_cost {
+                headers.push("cost");
+            }
+            headers.push("share");
             let table = Table::new(
                 rows,
-                [
-                    Constraint::Length(28),
-                    Constraint::Length(14),
-                    Constraint::Length(8),
-                ],
+                constraints,
             )
             .header(
-                Row::new(vec![
-                    if app.view == View::Clients {
-                        "client"
-                    } else {
-                        "model"
-                    },
-                    "tokens",
-                    "share",
-                ])
-                .style(Style::default().add_modifier(Modifier::BOLD)),
+                Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)),
             )
             .block(Block::default().borders(Borders::ALL).title(title));
             frame.render_widget(table, area);
@@ -348,38 +364,6 @@ fn display_name(row: &DeviceRow) -> String {
     } else {
         row.hostname.clone()
     }
-}
-
-fn age_str(updated_at: &str, now_ms: i64) -> String {
-    let Some(ms) = chrono::DateTime::parse_from_rfc3339(updated_at)
-        .ok()
-        .map(|dt| dt.timestamp_millis())
-    else {
-        return "?".to_string();
-    };
-    let secs = (now_ms - ms).max(0) / 1000;
-    if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", secs / 60)
-    } else if secs < 86400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86400)
-    }
-}
-
-fn fmt_tokens(n: i64) -> String {
-    let sign = if n < 0 { "-" } else { "" };
-    let digits = n.abs().to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    format!("{sign}{out}")
 }
 
 #[cfg(test)]
@@ -425,6 +409,7 @@ mod tests {
             cache_write: 0,
             clients: [(client.to_string(), total)].into_iter().collect(),
             models: BTreeMap::new(),
+            model_costs: BTreeMap::new(),
         }
     }
 
@@ -597,6 +582,22 @@ mod tests {
     }
 
     #[test]
+    fn models_view_shows_cost_column() {
+        let mut app = test_app(Some(acceptance_aggregate()));
+        app.view = View::Models;
+        if let Some(agg) = &mut app.aggregate {
+            agg.totals.today.models.insert("deepseek-x".to_string(), 400);
+            agg.totals.today.model_costs.insert("deepseek-x".to_string(), 1.24);
+            agg.totals.today.total_tokens = 400;
+        }
+        let buffer = render_to_buffer(&app, 100, 12);
+        let text = buffer_text(&buffer);
+        assert!(text.contains("cost"), "cost column header:\n{text}");
+        assert!(text.contains("deepseek-x"), "model row:\n{text}");
+        assert!(text.contains("1.240000"), "per-model cost from modelCosts:\n{text}");
+    }
+
+    #[test]
     fn period_switch_changes_displayed_window() {
         let mut app = test_app(Some(acceptance_aggregate()));
         app.period = PeriodKey::Month;
@@ -610,15 +611,6 @@ mod tests {
         let text = buffer_text(&buffer);
         assert!(text.contains("hosts · allTime"), "table title:\n{text}");
         assert!(text.contains("10,000"), "allTime tokens per host:\n{text}");
-    }
-
-    #[test]
-    fn token_formatting_uses_thousands_separators() {
-        assert_eq!(fmt_tokens(0), "0");
-        assert_eq!(fmt_tokens(999), "999");
-        assert_eq!(fmt_tokens(1_000), "1,000");
-        assert_eq!(fmt_tokens(49_339_887), "49,339,887");
-        assert_eq!(fmt_tokens(-12_345), "-12,345");
     }
 
     #[test]

@@ -67,6 +67,9 @@ pub fn aggregate_records(records: &[DeviceRecord], now_ms: i64) -> Aggregate {
         &mut agg.totals.all_time,
     ] {
         period.cost_usd = (period.cost_usd * 1_000_000.0).round() / 1_000_000.0;
+        for cost in period.model_costs.values_mut() {
+            *cost = (*cost * 1_000_000.0).round() / 1_000_000.0;
+        }
     }
     agg
 }
@@ -92,6 +95,10 @@ mod tests {
             models: models
                 .iter()
                 .map(|(k, v)| (k.to_string(), *v))
+                .collect::<BTreeMap<_, _>>(),
+            model_costs: models
+                .iter()
+                .map(|(k, v)| (k.to_string(), *v as f64 * cost / tokens.max(1) as f64))
                 .collect::<BTreeMap<_, _>>(),
         }
     }

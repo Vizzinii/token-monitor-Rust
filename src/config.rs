@@ -38,14 +38,17 @@ impl Default for Config {
     }
 }
 
-/// `%APPDATA%\tokenmon\devices` on Windows, `~/.config/tokenmon/devices`
-/// elsewhere — the same convention as the reference project's shared data dir,
-/// under our own app name.
-pub fn default_data_dir() -> PathBuf {
-    let base = if cfg!(windows) {
+/// `dirs::config_dir()` equivalent used by the default data dir and the
+/// tokscale pricing target: `%APPDATA%` (or the user profile's AppData)
+/// on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere.
+pub fn config_root_dir() -> PathBuf {
+    if cfg!(windows) {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Roaming")))
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+            })
             .unwrap_or_default()
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
@@ -55,8 +58,14 @@ pub fn default_data_dir() -> PathBuf {
                     .map(|h| PathBuf::from(h).join(".config"))
                     .unwrap_or_default()
             })
-    };
-    base.join(APP_DIR).join(DEVICES_SUBDIR)
+    }
+}
+
+/// `%APPDATA%\tokenmon\devices` on Windows, `~/.config/tokenmon/devices`
+/// elsewhere — the same convention as the reference project's shared data dir,
+/// under our own app name.
+pub fn default_data_dir() -> PathBuf {
+    config_root_dir().join(APP_DIR).join(DEVICES_SUBDIR)
 }
 
 fn host_name() -> String {

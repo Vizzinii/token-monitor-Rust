@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "deviceId": "desktop-a-3f8a2c",
   "hostname": "DESKTOP-A",
   "platform": "win32-x64",
@@ -26,6 +26,9 @@
     },
     "models": {
       "gpt-x": 100
+    },
+    "modelCosts": {
+      "gpt-x": 0.5
     }
   },
   "month": {
@@ -40,6 +43,9 @@
     },
     "models": {
       "gpt-x": 1000
+    },
+    "modelCosts": {
+      "gpt-x": 5.0
     }
   },
   "allTime": {
@@ -54,6 +60,9 @@
     },
     "models": {
       "gpt-x": 10000
+    },
+    "modelCosts": {
+      "gpt-x": 50.0
     }
   }
 }

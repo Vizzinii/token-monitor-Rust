@@ -18,11 +18,11 @@
 | 分组粒度 | `GroupBy::ClientModel`；客户端默认 `ClientId::ALL`（可用 `--clients` 过滤） |
 | 依赖 | serde(+derive)、serde_json、chrono、ratatui、crossterm、**tokio(rt-multi-thread+macros)**（graph API 是 async fn） |
 
-**wire schema（schemaVersion=1，camelCase 定稿）**：
+**wire schema（schemaVersion=2，camelCase；v2 新增每 period 的 `modelCosts`，读取端 `#[serde(default)]` 兼容 v1 文件）**：
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "deviceId": "desktop-a-3f8a2c",
   "hostname": "DESKTOP-A",
   "platform": "win32-x64",
@@ -31,7 +31,7 @@
     "today": { "key": "2026-08-25", "endsAt": "2026-08-26T00:00:00.000Z" },
     "month": { "key": "2026-08",   "endsAt": "2026-09-01T00:00:00.000Z" }
   },
-  "today":   { "totalTokens": 0, "costUsd": 0, "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "clients": {}, "models": {} },
+  "today":   { "totalTokens": 0, "costUsd": 0, "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "clients": {}, "models": {}, "modelCosts": {} },
   "month":   { "...": 0 },
   "allTime": { "...": 0 }
 }
@@ -78,6 +78,15 @@
 ### M5 真机联调与打磨
 - 任务：两台机器同一网盘路径实测；柱状图/排序/错误提示打磨；LICENSE(MIT)+README。
 - 验收：A 机写入后 B 机 TUI 数分钟内出现 A 行并计入合计；断网侧正确显示"X 分钟前"。
+
+### M6 自定义模型价格
+- 任务：`pricing.rs`（`model-pricing.json` 合并进 tokscale `custom-pricing.json`，managed 快照支撑"删了恢复拉取价"）；每次 collect 前同步；`Period.modelCosts`（schema v2）；by-model 视图 cost 列；`tokenmon pricing` 只读命令。
+- 验收：配置某模型价格后 `collect --once` 的 costUsd 按新价变化；删除条目后恢复拉取价；`cargo test` 全绿。注意 `TOKSCALE_CONFIG_DIR` 会影响 tokscale 定价文件路径（pricing.rs 已尊重）。
+
+### M7 桌面 GUI（egui）
+- 任务：`gui.rs`（eframe 0.36：后台扫描线程 + hosts/clients/models 三视图 + 三窗口切换 + 立即扫描/状态行，扫描不冻结窗口）；`format.rs` 共享格式化（tui/gui 复用）；无参数入口改为 GUI，`tui`/`collect`/`pricing` 保留；中文字体从系统加载（msyh 等）。
+- 验收：窗口显示真实 fleet 数据；60s 周期扫描自动刷新；`tokenmon tui`、`collect --once`、`pricing` 仍正常工作。
+- 后续可做（本期不做）：GUI 内编辑价格、设置页、托盘常驻与通知。
 
 ## 4. 提交与推送
 

@@ -8,13 +8,19 @@ use tokscale_core::{
 };
 
 use crate::config::Config;
+use crate::pricing;
 use crate::record::{self, compute_period_windows, DeviceRecord, Period, SCHEMA_VERSION};
 
 /// One full scan for this device. Takes `now` once up front and threads it
 /// through bucketing and the period windows so a local midnight cannot split
-/// the pass (hard rule 5).
+/// the pass (hard rule 5). Custom model pricing is synced into tokscale's
+/// pricing file first; a failed sync only warns — collection and the last
+/// known prices still stand (same philosophy as the netdisk mirror).
 pub async fn collect_device_record(cfg: &Config) -> Result<DeviceRecord, String> {
     let now = Local::now();
+    if let Err(err) = pricing::sync_to_tokscale(cfg) {
+        eprintln!("[tokenmon] custom pricing sync failed, scanning with previous prices: {err}");
+    }
     let options = ReportOptions {
         home_dir: None,
         use_env_roots: true,
@@ -113,6 +119,12 @@ fn add_contribution(period: &mut Period, c: &DailyContribution) {
         if tokens > 0 {
             *period.models.entry(cc.model_id.clone()).or_insert(0) += tokens;
         }
+        if tokens > 0 {
+            // Per-model cost shares the same key set as `models`; the value
+            // is tokscale's authoritative per-(client,model) cost, which
+            // already reflects custom pricing.
+            *period.model_costs.entry(cc.model_id.clone()).or_insert(0.0) += cc.cost;
+        }
     }
 }
 
@@ -128,6 +140,9 @@ fn client_tokens(cc: &ClientContribution) -> i64 {
 /// Match the JS aggregate's cost precision so cross-device sums stay stable.
 fn round_cost(period: &mut Period) {
     period.cost_usd = (period.cost_usd * 1_000_000.0).round() / 1_000_000.0;
+    for cost in period.model_costs.values_mut() {
+        *cost = (*cost * 1_000_000.0).round() / 1_000_000.0;
+    }
 }
 
 #[cfg(test)]
@@ -227,6 +242,38 @@ mod tests {
         let c = contribution("2026-08-25", 100, 0.123456789, "codex", "gpt-x");
         let (today, _, _) = bucket_contributions(&[c], now_at(2026, 8, 25), "2024-01-01");
         assert_eq!(today.cost_usd, 0.123457);
+    }
+
+    #[test]
+    fn model_costs_accumulate_per_model_and_round() {
+        let mut c = contribution("2026-08-25", 600, 0.123457189, "codex", "gpt-x");
+        c.clients = vec![
+            ClientContribution {
+                client: "codex".to_string(),
+                model_id: "gpt-x".to_string(),
+                provider_id: String::new(),
+                tokens: c.token_breakdown.clone(),
+                cost: 0.123456789,
+                messages: 1,
+            },
+            ClientContribution {
+                client: "zcode".to_string(),
+                model_id: "deepseek-x".to_string(),
+                provider_id: String::new(),
+                tokens: TokenBreakdown {
+                    input: 300,
+                    output: 0,
+                    cache_read: 0,
+                    cache_write: 0,
+                    reasoning: 0,
+                },
+                cost: 0.0000004,
+                messages: 1,
+            },
+        ];
+        let (today, _, _) = bucket_contributions(&[c], now_at(2026, 8, 25), "2024-01-01");
+        assert_eq!(today.model_costs.get("gpt-x"), Some(&0.123457), "six-decimal rounding like costUsd");
+        assert_eq!(today.model_costs.get("deepseek-x"), Some(&0.0), "tiny cost rounds to zero");
     }
 
     #[test]

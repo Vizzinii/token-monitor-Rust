@@ -1,5 +1,8 @@
 pub mod aggregate;
 pub mod config;
+pub mod format;
+pub mod gui;
+pub mod pricing;
 pub mod record;
 pub mod scan;
 pub mod store;

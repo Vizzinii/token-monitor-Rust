@@ -38,6 +38,7 @@ fn period(tokens: i64, cost: f64) -> Period {
         cache_write: 0,
         clients: [("codex".to_string(), tokens)].into_iter().collect(),
         models: [("gpt-x".to_string(), tokens)].into_iter().collect(),
+        model_costs: [("gpt-x".to_string(), cost)].into_iter().collect(),
     }
 }
 
@@ -87,6 +88,7 @@ fn golden_file_uses_camel_case_fields() {
         "cacheWrite",
         "clients",
         "models",
+        "modelCosts",
     ] {
         assert!(today.contains_key(key), "golden period missing {key}");
     }

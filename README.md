@@ -5,18 +5,39 @@ each host's AI-tool token usage via
 [tokscale-core](https://github.com/Javis603/tokscale), write one JSON record
 per host, aggregate a shared directory, and show a multi-host TUI.
 
-Status: **M5 (multi-host verification)** — see [PLAN.md](PLAN.md) for the milestone plan.
+Status: **M7 (desktop GUI)** — see [PLAN.md](PLAN.md) for the milestone plan.
 
 ## Usage
 
 ```text
-tokenmon                  # no arguments: open the TUI (double-click friendly)
-tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]
+tokenmon                  # no arguments: open the GUI (double-click friendly)
+tokenmon gui [--interval SECS]   # egui desktop app
 tokenmon tui [--interval SECS]   # q quit · r refresh · tab view · 1/2/3 period
+tokenmon collect --once [--clients a,b] [--since YYYY-MM-DD]
+tokenmon pricing          # show custom pricing config and merge state
 ```
 
-Double-clicking the exe opens the TUI directly (the console window stays open;
-`q` quits). Run from a terminal when you want the CLI forms above.
+Double-clicking the exe opens the desktop GUI (the console window stays open
+for the CLI forms above; `q` quits the TUI). The TUI and the CLI stay fully
+available.
+
+## Desktop GUI
+
+`tokenmon` (no arguments) or `tokenmon gui` opens an egui window: the fleet
+summary on top (tokens and cost for today / month / allTime), a toolbar to
+switch between the hosts / by-client / by-model tables and the three time
+windows, and a status line with the last scan time, mirror failures, and the
+countdown to the next scan.
+
+Scans run on a background thread every 60 seconds by default
+(`--interval SECS` to change), so a slow tokscale scan never freezes the
+window; "立即扫描" forces a scan. The scan pipeline is identical to the TUI
+and `collect --once`: one device record is written per tick (`%APPDATA%\tokenmon\devices\`
+or `TOKENMON_DATA_DIR`), and the fleet aggregates the local data dir plus the
+`TOKENMON_NETDISK_DIR` mirror. Custom pricing applies the same way, including
+the restart-to-reload rule (the GUI loads pricing at process start).
+
+## CLI / TUI
 
 `collect --once` writes `devices/<deviceId>.json` under `%APPDATA%\tokenmon\`
 (Windows) or `~/.config/tokenmon/` (elsewhere); the TUI reuses the same
@@ -33,6 +54,54 @@ Environment:
   folders); a relative path is resolved against the exe's directory
 - `TOKENMON_NETDISK_DIR` — optional netdisk mirror directory; same
   relative-path rule
+- `TOKENMON_MODEL_PRICING` — explicit `model-pricing.json` path (relative
+  paths resolve against the exe's directory)
+
+## Custom model pricing
+
+By default every model is priced from tokscale's pulled/built-in dataset
+(litellm et al.). To override the price of one or more models, create a
+`model-pricing.json` — the same shape as tokscale's own `custom-pricing.json`:
+
+```json
+{
+  "models": {
+    "deepseek-v4-flash-0731": {
+      "input_cost_per_million_tokens": 0.44,
+      "output_cost_per_million_tokens": 1.32,
+      "cache_read_input_token_cost_per_million_tokens": 0.014
+    }
+  }
+}
+```
+
+All `CustomModelPricing` fields are accepted (per-million and per-token,
+plus the 128k/200k/256k/272k tiers); at least an input or output price is
+required. A rate of `0.0` means "free". Model names match case-insensitively.
+
+The file is looked up in this order: `TOKENMON_MODEL_PRICING`, then
+`model-pricing.json` next to the exe (portable deployment — the synced folder
+carries one pricing file for the whole fleet), then
+`%APPDATA%\tokenmon\model-pricing.json` (or `~/.config/tokenmon/…`).
+
+Semantics:
+
+- A model **not listed** keeps its pulled/built-in price ("default pull").
+- A **listed** model overrides the pulled price from then on.
+- **Removing** the entry (or the whole file) restores the pulled price —
+  tokenmon also cleans the entry out of tokscale's own pricing file.
+
+Each scan merges this file into tokscale's `custom-pricing.json` (entries you
+wrote there by hand are preserved; tokenmon's entries win on conflicts) and
+records what it managed in a local `managed-pricing.json` snapshot, which is
+what makes removal work. A broken config or an unreadable tokscale file only
+warns — collection continues with the previous prices.
+
+Pricing is loaded once per process: `collect --once` always applies the
+current file, while a running TUI picks up changes after a restart.
+
+`tokenmon pricing` prints the effective config, the managed snapshot, and the
+tokscale target file for verification.
 
 ## Netdisk mirroring
 

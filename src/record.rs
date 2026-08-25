@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Local, Months, NaiveDate, SecondsFormat, TimeZo
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// One host's usage snapshot, written to `devices/<deviceId>.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,7 +45,10 @@ pub struct Window {
 }
 
 /// One usage window. `clients`/`models` map a normalized key to its token
-/// total; both close over `total_tokens` by construction.
+/// total; both close over `total_tokens` by construction. `model_costs` maps
+/// a model to its share of `cost_usd` (tokscale's per-model cost, which
+/// already reflects custom pricing); it has the same key set as `models` and
+/// is additive across devices like the token maps.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Period {
@@ -57,6 +60,9 @@ pub struct Period {
     pub cache_write: i64,
     pub clients: BTreeMap<String, i64>,
     pub models: BTreeMap<String, i64>,
+    /// Added in schema v2; missing on v1 records, so reads must default.
+    #[serde(default)]
+    pub model_costs: BTreeMap<String, f64>,
 }
 
 /// Local calendar-day key for `now`, e.g. "2026-08-25".
@@ -176,6 +182,9 @@ pub fn add_period_into(target: &mut Period, source: &Period) {
     }
     for (key, value) in &source.models {
         *target.models.entry(key.clone()).or_insert(0) += value;
+    }
+    for (key, value) in &source.model_costs {
+        *target.model_costs.entry(key.clone()).or_insert(0.0) += value;
     }
 }
 
@@ -340,6 +349,7 @@ mod tests {
             cache_write: 0,
             clients: [("claude".to_string(), 10)].into_iter().collect(),
             models: [("m1".to_string(), 10)].into_iter().collect(),
+            model_costs: [("m1".to_string(), 0.5)].into_iter().collect(),
         };
         let source = Period {
             total_tokens: 20,
@@ -352,6 +362,9 @@ mod tests {
                 .into_iter()
                 .collect(),
             models: [("m1".to_string(), 20)].into_iter().collect(),
+            model_costs: [("m1".to_string(), 1.0), ("m2".to_string(), 0.5)]
+                .into_iter()
+                .collect(),
         };
         add_period_into(&mut target, &source);
         assert_eq!(target.total_tokens, 30);
@@ -361,6 +374,18 @@ mod tests {
         assert_eq!(target.clients.get("claude"), Some(&15));
         assert_eq!(target.clients.get("codex"), Some(&15));
         assert_eq!(target.models.get("m1"), Some(&30));
+        assert_eq!(target.model_costs.get("m1"), Some(&1.5), "model costs sum across periods");
+        assert_eq!(target.model_costs.get("m2"), Some(&0.5));
+    }
+
+    #[test]
+    fn v1_record_without_model_costs_still_deserializes() {
+        // A schema-v1 file predates modelCosts; the field must default to
+        // empty instead of failing the read.
+        let json = r#"{"totalTokens":100,"costUsd":0.5,"input":50,"output":25,"cacheRead":25,"cacheWrite":0,"clients":{"codex":100},"models":{"gpt-x":100}}"#;
+        let period: Period = serde_json::from_str(json).unwrap();
+        assert_eq!(period.total_tokens, 100);
+        assert!(period.model_costs.is_empty(), "missing modelCosts defaults to empty");
     }
 
     #[test]
@@ -400,6 +425,7 @@ mod tests {
             "cacheWrite",
             "clients",
             "models",
+            "modelCosts",
         ] {
             assert!(today.contains_key(key), "missing camelCase key {key}");
         }

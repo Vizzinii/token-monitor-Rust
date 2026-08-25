@@ -3,6 +3,8 @@
 use std::process::ExitCode;
 
 use tokenmon::config;
+use tokenmon::gui;
+use tokenmon::pricing;
 use tokenmon::scan::collect_device_record;
 use tokenmon::store::{self, MirrorOutcome};
 use tokenmon::tui;
@@ -18,7 +20,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: tokenmon <collect --once [--clients a,b] [--since YYYY-MM-DD] | tui [--interval SECS]>\n       (no arguments opens the TUI — handy for double-clicking the exe)".to_string()
+    "usage: tokenmon <gui | tui [--interval SECS] | collect --once [--clients a,b] [--since YYYY-MM-DD] | pricing>\n       (no arguments opens the GUI — handy for double-clicking the exe)".to_string()
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -89,18 +91,18 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    // Double-click convenience: with no arguments, open the TUI directly
+    // Double-click convenience: with no arguments, open the GUI directly
     // instead of printing usage and letting the console window close in a
     // flash. On failure, wait for a key so the error stays readable.
     if argv.is_empty() {
         let args = Args {
-            subcommand: "tui".to_string(),
+            subcommand: "gui".to_string(),
             once: false,
             clients: None,
             since: None,
             interval_secs: DEFAULT_INTERVAL_SECS,
         };
-        return run_tui(&args, true);
+        return run_gui(&args, true);
     }
     match parse_args(&argv) {
         Err(message) => {
@@ -109,7 +111,9 @@ fn main() -> ExitCode {
         }
         Ok(args) => match args.subcommand.as_str() {
             "collect" => run_collect(&args),
+            "gui" => run_gui(&args, false),
             "tui" => run_tui(&args, false),
+            "pricing" => run_pricing(),
             other => {
                 eprintln!("[tokenmon] unknown subcommand: {other}\n{}", usage());
                 ExitCode::FAILURE
@@ -203,6 +207,66 @@ fn run_collect(args: &Args) -> ExitCode {
     );
     println!("written {}", path.display());
     ExitCode::SUCCESS
+}
+
+/// Read-only view of the custom pricing setup: which config file is in
+/// effect, what it contains, and where it lands in tokscale's pricing file.
+fn run_pricing() -> ExitCode {
+    let cfg = config::load(None, None);
+    let active = pricing::active_model_pricing_path(cfg.netdisk_dir.as_deref());
+    println!("[tokenmon] model-pricing.json candidates:");
+    for path in pricing::model_pricing_paths(cfg.netdisk_dir.as_deref()) {
+        let marker = if path.is_file() { "present" } else { "missing" };
+        println!("  {:<7} {}", marker, path.display());
+    }
+    match &active {
+        Some(path) => {
+            println!("\ntokenmon pricing config (effective): {}", path.display());
+            match std::fs::read_to_string(path) {
+                Ok(content) => println!("{}", content),
+                Err(err) => println!("  <unreadable: {}>", err),
+            }
+        }
+        None => {
+            println!("\nno tokenmon pricing config — every model keeps its pulled/built-in price");
+        }
+    }
+    let snapshot = pricing::managed_snapshot_path();
+    println!(
+        "\nmanaged snapshot (entries this tool wrote): {} ({})",
+        snapshot.display(),
+        if snapshot.exists() { "present" } else { "absent" }
+    );
+    let target = pricing::tokscale_custom_pricing_path();
+    println!(
+        "tokscale custom pricing file: {} ({})",
+        target.display(),
+        if target.is_file() { "present" } else { "missing" }
+    );
+    if target.is_file() {
+        match std::fs::read_to_string(&target) {
+            Ok(content) => println!("{}", content),
+            Err(err) => println!("  <unreadable: {}>", err),
+        }
+    }
+    println!("\nmodel-pricing.json entries override the pulled price for those models;");
+    println!("removing an entry (or the file) restores the pulled price. A scan applies");
+    println!("the change; the TUI re-reads pricing at process start, so restart it.");
+    ExitCode::SUCCESS
+}
+
+fn run_gui(args: &Args, pause_on_error: bool) -> ExitCode {
+    let cfg = config::load(args.clients.clone(), args.since.clone());
+    match gui::run(cfg, args.interval_secs) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("[tokenmon] {message}");
+            if pause_on_error {
+                pause_for_user();
+            }
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn run_tui(args: &Args, pause_on_error: bool) -> ExitCode {
