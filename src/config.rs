@@ -1,6 +1,6 @@
 //! Environment + CLI configuration and machine identity.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const DEFAULT_ALL_TIME_SINCE: &str = "2024-01-01";
@@ -88,17 +88,38 @@ fn platform_key() -> String {
     format!("{os}-{arch}")
 }
 
+/// Resolves a configured directory for the portable deployment model:
+/// absolute paths pass through unchanged; relative paths are anchored at the
+/// executable's own directory, so the exe and its `devices/` data can live
+/// side by side inside one synced folder without knowing the drive layout of
+/// each machine in advance.
+pub fn resolve_dir(raw: PathBuf, exe_dir: Option<&Path>) -> PathBuf {
+    if raw.is_absolute() {
+        raw
+    } else if let Some(base) = exe_dir {
+        base.join(raw)
+    } else {
+        raw
+    }
+}
+
 /// Loads configuration from the environment and `collect` subcommand args.
 /// Recognized args: `--clients a,b` and `--since YYYY-MM-DD`.
 pub fn load(cli_clients: Option<Vec<String>>, cli_since: Option<String>) -> Config {
+    // Anchor point for relative paths: the directory of the running exe.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()));
     let netdisk_dir = std::env::var_os("TOKENMON_NETDISK_DIR")
         .map(PathBuf::from)
-        .filter(|dir| !dir.as_os_str().is_empty());
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| resolve_dir(dir, exe_dir.as_deref()));
     // TOKENMON_DATA_DIR overrides where device records are read/written —
     // used for tests and for pointing several instances at one shared folder.
     let data_dir = std::env::var_os("TOKENMON_DATA_DIR")
         .map(PathBuf::from)
         .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| resolve_dir(dir, exe_dir.as_deref()))
         .unwrap_or_else(default_data_dir);
     let all_time_since = cli_since
         .filter(|s| !s.is_empty())
@@ -218,5 +239,25 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a.len(), 6);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn resolve_dir_anchors_relative_paths_at_exe_dir() {
+        let exe_dir = Path::new("C:/apps/tokenmon");
+        // Portable layout: `devices` sits next to the exe.
+        assert_eq!(
+            resolve_dir(PathBuf::from("devices"), Some(exe_dir)),
+            Path::new("C:/apps/tokenmon/devices")
+        );
+        // Absolute paths pass through untouched.
+        assert_eq!(
+            resolve_dir(PathBuf::from("D:/data/shared"), Some(exe_dir)),
+            Path::new("D:/data/shared")
+        );
+        // Without a resolvable exe dir, the relative path is kept as-is.
+        assert_eq!(
+            resolve_dir(PathBuf::from("devices"), None),
+            Path::new("devices")
+        );
     }
 }

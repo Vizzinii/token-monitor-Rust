@@ -25,8 +25,10 @@ grayed out.
 Environment:
 
 - `TOKENMON_ALL_TIME_SINCE` — all-time window epoch (default `2024-01-01`)
-- `TOKENMON_DATA_DIR` — override the devices directory (tests / shared folders)
-- `TOKENMON_NETDISK_DIR` — optional netdisk mirror directory (M4)
+- `TOKENMON_DATA_DIR` — devices directory for reads and writes (tests / shared
+  folders); a relative path is resolved against the exe's directory
+- `TOKENMON_NETDISK_DIR` — optional netdisk mirror directory; same
+  relative-path rule
 
 ## Netdisk mirroring
 
@@ -67,6 +69,37 @@ its allTime contribution — only its expired today/month windows drop out —
 and its row renders grayed. A brand-new `tui` on the receiving side picks up
 another host's row on the next 60s scan, once the sync client has delivered
 the file.
+
+## Portable deployment (one folder per fleet)
+
+The binary is self-contained (no install, no service), so the simplest layout
+is one synced folder holding the exe and its data side by side:
+
+```text
+D:\BaiduSyncdisk\个人\9_tokenmon-app\
+├── tokenmon.exe
+└── devices\                 ← created on first run
+    ├── vizzinitx3-53c71c.json    (machine A)
+    └── desktop-b-3f8a2c.json     (machine B, synced over)
+```
+
+On every machine, point the data dir at that same synced folder with a
+relative path — it is resolved against the exe's own directory, so the same
+value works on any machine regardless of drive letters:
+
+```powershell
+[Environment]::SetEnvironmentVariable('TOKENMON_DATA_DIR', 'devices', 'User')
+```
+
+Each machine then reads and writes the same `devices\` folder: it drops its
+own device record there (atomic write), the sync client uploads it, the other
+machine downloads it and shows both rows on its next scan. There is no
+separate mirror step in this mode — leave `TOKENMON_NETDISK_DIR` unset. The
+two machines still write distinct files because each device id is derived
+from its own hostname + machine fingerprint.
+
+Absolute paths keep working too, and `TOKENMON_NETDISK_DIR` follows the same
+relative-path rule when you want the local+mirror layout described above.
 
 ### Clients that need a manual sync
 
