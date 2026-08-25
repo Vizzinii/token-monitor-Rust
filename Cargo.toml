@@ -1,0 +1,15 @@
+[package]
+name = "tokenmon"
+version = "0.1.0"
+edition = "2021"
+description = "Local AI token usage monitor for multiple devices (Rust port of token-monitor)"
+
+[dependencies]
+tokscale-core = { git = "https://github.com/Javis603/tokscale", rev = "59712ada85640b7aaa00d7da92ed1a15367e961b" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[profile.dev]
+# keep default debug profile

@@ -1,0 +1,267 @@
+//! Collection: one `generate_local_graph_report` full scan, bucketed into
+//! today/month/allTime windows and stamped into a `DeviceRecord`.
+
+use chrono::{DateTime, Local};
+use tokscale_core::{
+    generate_local_graph_report, ClientContribution, DailyContribution, GraphResult, GroupBy,
+    ReportOptions, WorktreeRollup,
+};
+
+use crate::config::Config;
+use crate::record::{self, compute_period_windows, DeviceRecord, Period, SCHEMA_VERSION};
+
+/// One full scan for this device. Takes `now` once up front and threads it
+/// through bucketing and the period windows so a local midnight cannot split
+/// the pass (hard rule 5).
+pub async fn collect_device_record(cfg: &Config) -> Result<DeviceRecord, String> {
+    let now = Local::now();
+    let options = ReportOptions {
+        home_dir: None,
+        use_env_roots: true,
+        clients: cfg.clients.clone(),
+        since: Some(cfg.all_time_since.clone()),
+        until: None,
+        year: None,
+        group_by: GroupBy::ClientModel,
+        worktree_rollup: WorktreeRollup::default(),
+        scanner_settings: Default::default(),
+    };
+    let graph = generate_local_graph_report(options).await?;
+    Ok(build_record(&graph, now, cfg))
+}
+
+/// Buckets daily contributions into the three windows and composes the wire
+/// record. Pure and deterministic given the inputs, so tests can drive it
+/// with synthetic contributions.
+pub fn build_record(graph: &GraphResult, now: DateTime<Local>, cfg: &Config) -> DeviceRecord {
+    let (today, month, all_time) = bucket_contributions(
+        &graph.contributions,
+        now,
+        &cfg.all_time_since,
+    );
+    let windows = compute_period_windows(now);
+    DeviceRecord {
+        schema_version: SCHEMA_VERSION,
+        device_id: format!(
+            "{}-{}",
+            record::device_id_from_hostname(&cfg.hostname),
+            cfg.fingerprint
+        ),
+        hostname: cfg.hostname.clone(),
+        platform: cfg.platform.clone(),
+        updated_at: now
+            .with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        period_windows: windows,
+        today,
+        month,
+        all_time,
+    }
+}
+
+/// Splits contributions into today / this month / all-time windows.
+/// `date` is the local calendar day the producing scan bucketed each
+/// contribution into; the comparisons are lexical (fixed-width keys).
+pub fn bucket_contributions(
+    contributions: &[DailyContribution],
+    now: DateTime<Local>,
+    all_time_since: &str,
+) -> (Period, Period, Period) {
+    let today_key = now.format("%Y-%m-%d").to_string();
+    let month_key = now.format("%Y-%m").to_string();
+
+    let mut today = Period::default();
+    let mut month = Period::default();
+    let mut all_time = Period::default();
+
+    for c in contributions {
+        // The core scan already honors `since`; this guard is defense in
+        // depth so an out-of-range row can never leak into allTime.
+        if c.date.as_str() < all_time_since {
+            continue;
+        }
+        add_contribution(&mut all_time, c);
+        if c.date.starts_with(&month_key) {
+            add_contribution(&mut month, c);
+        }
+        if c.date == today_key {
+            add_contribution(&mut today, c);
+        }
+    }
+
+    round_cost(&mut today);
+    round_cost(&mut month);
+    round_cost(&mut all_time);
+    (today, month, all_time)
+}
+
+/// Adds one day's authoritative totals and breakdown into a period.
+fn add_contribution(period: &mut Period, c: &DailyContribution) {
+    period.total_tokens += c.totals.tokens;
+    period.cost_usd += c.totals.cost;
+    period.input += c.token_breakdown.input;
+    period.output += c.token_breakdown.output;
+    period.cache_read += c.token_breakdown.cache_read;
+    period.cache_write += c.token_breakdown.cache_write;
+    for cc in &c.clients {
+        // Per-key maps use the same authoritative notion of "tokens for this
+        // key" as the day total, so the maps close over total_tokens.
+        let tokens = client_tokens(cc);
+        if tokens > 0 {
+            *period.clients.entry(cc.client.clone()).or_insert(0) += tokens;
+        }
+        if tokens > 0 {
+            *period.models.entry(cc.model_id.clone()).or_insert(0) += tokens;
+        }
+    }
+}
+
+fn client_tokens(cc: &ClientContribution) -> i64 {
+    cc.tokens
+        .input
+        .saturating_add(cc.tokens.output)
+        .saturating_add(cc.tokens.cache_read)
+        .saturating_add(cc.tokens.cache_write)
+        .saturating_add(cc.tokens.reasoning)
+}
+
+/// Match the JS aggregate's cost precision so cross-device sums stay stable.
+fn round_cost(period: &mut Period) {
+    period.cost_usd = (period.cost_usd * 1_000_000.0).round() / 1_000_000.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use tokscale_core::{DailyTotals, TokenBreakdown};
+
+    fn contribution(date: &str, tokens: i64, cost: f64, client: &str, model: &str) -> DailyContribution {
+        DailyContribution {
+            date: date.to_string(),
+            totals: DailyTotals {
+                tokens,
+                cost,
+                messages: 1,
+            },
+            intensity: 0,
+            token_breakdown: TokenBreakdown {
+                input: tokens,
+                output: 0,
+                cache_read: 0,
+                cache_write: 0,
+                reasoning: 0,
+            },
+            clients: vec![ClientContribution {
+                client: client.to_string(),
+                model_id: model.to_string(),
+                provider_id: "".to_string(),
+                tokens: TokenBreakdown {
+                    input: tokens,
+                    output: 0,
+                    cache_read: 0,
+                    cache_write: 0,
+                    reasoning: 0,
+                },
+                cost,
+                messages: 1,
+            }],
+            active_time_ms: None,
+        }
+    }
+
+    fn now_at(y: i32, m: u32, d: u32) -> DateTime<Local> {
+        Local
+            .with_ymd_and_hms(y, m, d, 10, 0, 0)
+            .earliest()
+            .expect("valid local datetime")
+    }
+
+    #[test]
+    fn buckets_three_windows() {
+        let contribs = vec![
+            contribution("2026-08-24", 100, 0.01, "codex", "gpt-x"),
+            contribution("2026-08-25", 200, 0.02, "codex", "gpt-x"),
+            contribution("2026-08-25", 50, 0.005, "claude", "claude-x"),
+            contribution("2026-07-31", 500, 0.05, "codex", "gpt-x"),
+        ];
+        let (today, month, all_time) = bucket_contributions(&contribs, now_at(2026, 8, 25), "2024-01-01");
+        assert_eq!(today.total_tokens, 250);
+        assert_eq!(month.total_tokens, 350);
+        assert_eq!(all_time.total_tokens, 850);
+        assert_eq!(today.clients.get("claude"), Some(&50));
+        assert_eq!(today.models.get("gpt-x"), Some(&200));
+    }
+
+    #[test]
+    fn since_filter_keeps_old_rows_out_of_all_time() {
+        let contribs = vec![
+            contribution("2023-12-31", 100, 0.01, "codex", "gpt-x"),
+            contribution("2024-01-01", 200, 0.02, "codex", "gpt-x"),
+        ];
+        let (_, _, all_time) = bucket_contributions(&contribs, now_at(2026, 8, 25), "2024-01-01");
+        assert_eq!(all_time.total_tokens, 200);
+    }
+
+    #[test]
+    fn reasoning_counts_towards_key_totals() {
+        // A disjoint-reasoning client (output < reasoning) must still close
+        // over total_tokens, which includes reasoning (hard rule 1).
+        let mut c = contribution("2026-08-25", 300, 0.03, "zcode", "deepseek");
+        c.token_breakdown = TokenBreakdown {
+            input: 100,
+            output: 50,
+            cache_read: 100,
+            cache_write: 0,
+            reasoning: 50,
+        };
+        let (today, _, _) = bucket_contributions(&[c], now_at(2026, 8, 25), "2024-01-01");
+        assert_eq!(today.total_tokens, 300);
+        assert_eq!(today.input, 100);
+        assert_eq!(today.output, 50);
+        assert_eq!(today.clients.get("zcode"), Some(&300));
+    }
+
+    #[test]
+    fn cost_rounded_to_six_decimals() {
+        let c = contribution("2026-08-25", 100, 0.123456789, "codex", "gpt-x");
+        let (today, _, _) = bucket_contributions(&[c], now_at(2026, 8, 25), "2024-01-01");
+        assert_eq!(today.cost_usd, 0.123457);
+    }
+
+    #[test]
+    fn device_id_composes_hostname_and_fingerprint() {
+        let cfg = Config {
+            hostname: "DESKTOP-A".to_string(),
+            fingerprint: "3f8a2c".to_string(),
+            ..Default::default()
+        };
+        let graph = GraphResult {
+            meta: tokscale_core::GraphMeta {
+                generated_at: "2026-08-25T02:00:00.000Z".to_string(),
+                version: "4.13.0".to_string(),
+                date_range_start: "2026-08-25".to_string(),
+                date_range_end: "2026-08-25".to_string(),
+                processing_time_ms: 1,
+            },
+            summary: tokscale_core::DataSummary {
+                total_tokens: 0,
+                total_cost: 0.0,
+                total_days: 0,
+                active_days: 0,
+                average_per_day: 0.0,
+                max_cost_in_single_day: 0.0,
+                clients: vec![],
+                models: vec![],
+            },
+            years: vec![],
+            contributions: vec![],
+            time_metrics: None,
+            unpriced_submission_exclusions: vec![],
+        };
+        let rec = build_record(&graph, now_at(2026, 8, 25), &cfg);
+        assert_eq!(rec.device_id, "desktop-a-3f8a2c");
+        assert_eq!(rec.hostname, "DESKTOP-A");
+        assert_eq!(rec.period_windows.today.key, "2026-08-25");
+    }
+}

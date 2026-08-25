@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "deviceId": "desktop-a-3f8a2c",
+  "hostname": "DESKTOP-A",
+  "platform": "win32-x64",
+  "updatedAt": "2026-08-25T09:00:00.000Z",
+  "periodWindows": {
+    "today": {
+      "key": "2026-08-25",
+      "endsAt": "2026-08-26T00:00:00.000Z"
+    },
+    "month": {
+      "key": "2026-08",
+      "endsAt": "2026-09-01T00:00:00.000Z"
+    }
+  },
+  "today": {
+    "totalTokens": 100,
+    "costUsd": 0.5,
+    "input": 50,
+    "output": 25,
+    "cacheRead": 25,
+    "cacheWrite": 0,
+    "clients": {
+      "codex": 100
+    },
+    "models": {
+      "gpt-x": 100
+    }
+  },
+  "month": {
+    "totalTokens": 1000,
+    "costUsd": 5.0,
+    "input": 500,
+    "output": 250,
+    "cacheRead": 250,
+    "cacheWrite": 0,
+    "clients": {
+      "codex": 1000
+    },
+    "models": {
+      "gpt-x": 1000
+    }
+  },
+  "allTime": {
+    "totalTokens": 10000,
+    "costUsd": 50.0,
+    "input": 5000,
+    "output": 2500,
+    "cacheRead": 2500,
+    "cacheWrite": 0,
+    "clients": {
+      "codex": 10000
+    },
+    "models": {
+      "gpt-x": 10000
+    }
+  }
+}

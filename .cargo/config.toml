@@ -1,0 +1,6 @@
+# The project lives under a Baidu-synced folder with non-ASCII path segments.
+# In-tree target builds race with the sync client, which removes rustc's
+# per-link temp files before the linker reads them. Keep build artifacts on
+# the local toolchain drive instead.
+[build]
+target-dir = "D:/Rust/targets/tokenmon"

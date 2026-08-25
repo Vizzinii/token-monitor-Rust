@@ -1,0 +1,216 @@
+//! Environment + CLI configuration and machine identity.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+pub const DEFAULT_ALL_TIME_SINCE: &str = "2024-01-01";
+pub const APP_DIR: &str = "tokenmon";
+pub const DEVICES_SUBDIR: &str = "devices";
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Directory holding one `<deviceId>.json` per host.
+    pub data_dir: PathBuf,
+    /// Optional netdisk mirror directory (`TOKENMON_NETDISK_DIR`); unused by
+    /// M1's collect path, wired in M4.
+    pub netdisk_dir: Option<PathBuf>,
+    /// All-time window epoch, `TOKENMON_ALL_TIME_SINCE`.
+    pub all_time_since: String,
+    /// Client filter (`--clients a,b`); None = every client tokscale reads.
+    pub clients: Option<Vec<String>>,
+    pub hostname: String,
+    pub platform: String,
+    /// 6-hex machine fingerprint suffix (hard rule 6).
+    pub fingerprint: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            data_dir: PathBuf::new(),
+            netdisk_dir: None,
+            all_time_since: DEFAULT_ALL_TIME_SINCE.to_string(),
+            clients: None,
+            hostname: host_name(),
+            platform: platform_key(),
+            fingerprint: String::new(),
+        }
+    }
+}
+
+/// `%APPDATA%\tokenmon\devices` on Windows, `~/.config/tokenmon/devices`
+/// elsewhere — the same convention as the reference project's shared data dir,
+/// under our own app name.
+pub fn default_data_dir() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("AppData").join("Roaming")))
+            .unwrap_or_default()
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|h| PathBuf::from(h).join(".config"))
+                    .unwrap_or_default()
+            })
+    };
+    base.join(APP_DIR).join(DEVICES_SUBDIR)
+}
+
+fn host_name() -> String {
+    if cfg!(windows) {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string())
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+}
+
+fn platform_key() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("{os}-{arch}")
+}
+
+/// Loads configuration from the environment and `collect` subcommand args.
+/// Recognized args: `--clients a,b` and `--since YYYY-MM-DD`.
+pub fn load(cli_clients: Option<Vec<String>>, cli_since: Option<String>) -> Config {
+    let netdisk_dir = std::env::var_os("TOKENMON_NETDISK_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| !dir.as_os_str().is_empty());
+    let all_time_since = cli_since
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            std::env::var("TOKENMON_ALL_TIME_SINCE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| DEFAULT_ALL_TIME_SINCE.to_string());
+    Config {
+        data_dir: default_data_dir(),
+        netdisk_dir,
+        all_time_since,
+        clients: cli_clients,
+        fingerprint: machine_fingerprint(),
+        ..Default::default()
+    }
+}
+
+/// 6-hex machine fingerprint (hard rule 6): hash of the HKLM MachineGuid read
+/// via `reg query`; on failure falls back to a first-run random value
+/// persisted under `%APPDATA%\tokenmon\fingerprint`. The algorithm is frozen
+/// once published — changing it would split a host into a second device file.
+pub fn machine_fingerprint() -> String {
+    if let Some(guid) = read_machine_guid() {
+        return fnv1a_hex6(guid.as_bytes());
+    }
+    persisted_random_fingerprint()
+}
+
+fn read_machine_guid() -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let output = Command::new("reg")
+        .args(["query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    // Example line: "    MachineGuid    REG_SZ    {9a4b...-...}"
+    text.lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            let _key = parts.next()?;
+            let _type = parts.next()?;
+            let value = parts.next()?;
+            if value.contains('-') && value.len() >= 6 {
+                Some(value.to_string())
+            } else {
+                None
+            }
+        })
+}
+
+fn fingerprint_file() -> PathBuf {
+    default_data_dir()
+        .parent()
+        .expect("appdata dir has a parent")
+        .join("fingerprint")
+}
+
+fn persisted_random_fingerprint() -> String {
+    let path = fingerprint_file();
+    if let Ok(content) = std::fs::read_to_string(&path) {
+        let content = content.trim().to_string();
+        if content.len() == 6 && content.chars().all(|c| c.is_ascii_hexdigit()) {
+            return content;
+        }
+    }
+    // No rand dependency: fold clock nanos + pid through FNV-1a into 24 bits.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let seed = [nanos.to_le_bytes(), pid.to_le_bytes()].concat();
+    let hash = fnv1a(seed.as_slice()) as u32;
+    let value = hash & 0xFF_FFFF;
+    let out = format!("{value:06x}");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+        let _ = std::fs::write(&path, &out);
+    }
+    out
+}
+
+fn fnv1a(data: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in data {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn fnv1a_hex6(data: &[u8]) -> String {
+    format!("{:016x}", fnv1a(data))[..6].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn platform_key_maps_to_js_style() {
+        let key = platform_key();
+        assert!(key == "win32-x64" || key == "win32-arm64" || key.contains('-'), "unexpected: {key}");
+    }
+
+    #[test]
+    fn fnv_hex6_is_stable_and_six_chars() {
+        let a = fnv1a_hex6(b"MachineGuidValue");
+        let b = fnv1a_hex6(b"MachineGuidValue");
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 6);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+}
