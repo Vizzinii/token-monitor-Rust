@@ -355,13 +355,6 @@ fn draw_skyline(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
         }
     }
 
-    if !dark {
-        painter.rect_filled(
-            rect,
-            0.0,
-            Color32::from_rgba_premultiplied(250, 250, 250, 26),
-        );
-    }
     if let Some((pos, date, day)) = hit {
         show_day_tooltip(ui, &date, day, Some(pos), rect, dark);
     }

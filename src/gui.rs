@@ -25,6 +25,62 @@ const CHART_KEY: &str = "chart_kind";
 /// the failure text (the previous aggregate stays on screen).
 type ScanPayload = Result<(Aggregate, String), String>;
 
+/// App background, shared by the theme function and the panel frames so the
+/// docked bars and the central area stay seamless in both themes.
+fn fill_panel(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(24, 26, 29)
+    } else {
+        egui::Color32::from_rgb(249, 249, 248)
+    }
+}
+
+/// Single source of visual truth: the stock dark/light visuals re-skinned to
+/// the quiet near-monochrome + single-accent language. Building BOTH themes
+/// here is what keeps light mode a first-class citizen instead of an
+/// afterthought of hard-coded greys.
+fn apply_theme(ctx: &egui::Context, dark: bool) {
+    let mut v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    let acc = accent(dark);
+    v.panel_fill = fill_panel(dark);
+    v.window_fill = fill_panel(dark);
+    v.faint_bg_color = if dark {
+        egui::Color32::from_rgb(31, 34, 38)
+    } else {
+        egui::Color32::from_rgb(240, 240, 237)
+    };
+    v.extreme_bg_color = if dark {
+        egui::Color32::from_rgb(16, 17, 19)
+    } else {
+        egui::Color32::WHITE
+    };
+    v.selection.bg_fill = acc.linear_multiply(0.35);
+    v.selection.stroke = egui::Stroke::new(1.0, acc);
+    let radius = egui::CornerRadius::same(4);
+    for w in [
+        &mut v.widgets.noninteractive,
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = radius;
+    }
+    // Flat controls: quiet at rest, gentle wash + hairline on hover, faint
+    // sink when pressed. Applies to buttons and segmented toggles alike.
+    v.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    v.widgets.hovered.weak_bg_fill = hover_wash(dark);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, hairline(dark));
+    v.widgets.active.weak_bg_fill = v.faint_bg_color;
+    v.popup_shadow = Default::default();
+    v.window_shadow = Default::default();
+    ctx.set_visuals(v);
+}
+
 enum ScanMsg {
     Done(ScanPayload),
 }
@@ -132,15 +188,10 @@ impl eframe::App for GuiApp {
         }
         // Keeps the countdown and the periodic scan ticking even without input.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        if ui.style().visuals.dark_mode != self.dark {
-            ui.ctx().set_visuals(if self.dark {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            });
-        }
-        // The App::ui handle has no margin/background; wrap for a proper panel.
-        egui::Frame::central_panel(&ui.style()).show(ui, |ui| self.draw_ui(ui));
+        // Theme is applied from one place every frame; set_visuals only
+        // commits when the style actually changed.
+        apply_theme(ui.ctx(), self.dark);
+        self.draw_ui(ui);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -151,117 +202,141 @@ impl eframe::App for GuiApp {
 
 impl GuiApp {
     fn draw_ui(&mut self, ui: &mut egui::Ui) {
-        // Header: brand + device identity on the left, theme toggle + scan on
-        // the right.
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("tokenmon").size(20.0).strong());
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} · host={} · platform={}",
-                    crate::record::device_id_from_hostname(&self.cfg.hostname),
-                    self.cfg.hostname,
-                    self.cfg.platform
-                ))
-                .weak(),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let theme_label = if self.dark { "浅色" } else { "深色" };
-                if ui.button(theme_label).on_hover_text("切换界面主题").clicked() {
-                    self.dark = !self.dark;
+        // Docked chrome: brand header on top, live status bar at the bottom,
+        // everything else flows through the central panel. One shared bar
+        // frame keeps both strips seamless with the themed background.
+        let bar_frame = egui::Frame::new()
+            .fill(fill_panel(self.dark))
+            .inner_margin(egui::Margin { left: 18, right: 18, top: 10, bottom: 8 });
+        egui::Panel::top("tokenmon_header")
+            .frame(bar_frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("tokenmon").size(19.0).strong());
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · host={} · platform={}",
+                            crate::record::device_id_from_hostname(&self.cfg.hostname),
+                            self.cfg.hostname,
+                            self.cfg.platform
+                        ))
+                        .weak(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let theme_label = if self.dark { "浅色" } else { "深色" };
+                        if ui.button(theme_label).on_hover_text("切换界面主题").clicked() {
+                            self.dark = !self.dark;
+                        }
+                        if self.scanning {
+                            ui.spinner();
+                        } else if ui.button("立即扫描").clicked() {
+                            self.start_scan();
+                        }
+                    });
+                });
+            });
+
+        egui::Panel::bottom("tokenmon_status")
+            .frame(bar_frame)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let dot = if self.status_is_error {
+                        ERROR_RED
+                    } else {
+                        accent(self.dark)
+                    };
+                    ui.label(egui::RichText::new("●").size(10.0).color(dot));
+                    if self.status_is_error {
+                        ui.label(egui::RichText::new(&self.status).color(ERROR_RED));
+                    } else {
+                        ui.label(egui::RichText::new(&self.status).weak());
+                    }
+                    let countdown = self
+                        .next_scan_at
+                        .saturating_duration_since(Instant::now())
+                        .as_secs();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("下次扫描 {countdown}s")).weak(),
+                        );
+                    });
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill_panel(self.dark))
+                    .inner_margin(egui::Margin { left: 18, right: 18, top: 12, bottom: 12 }),
+            )
+            .show(ui, |ui| {
+                match &self.aggregate {
+                    Some(agg) => self.summary_band(ui, agg),
+                    None => {
+                        ui.label(egui::RichText::new("首次扫描进行中…").weak());
+                    }
                 }
-                if self.scanning {
-                    ui.spinner();
-                } else if ui.button("立即扫描").clicked() {
-                    self.start_scan();
+                ui.add_space(8.0);
+
+                // Trend section: needs &mut chart_kind and a shared borrow of
+                // the aggregate at once, so split the field borrows instead of
+                // routing through a method that would hold both on `self`.
+                if let GuiApp {
+                    aggregate: Some(agg),
+                    chart_kind,
+                    dark,
+                    ..
+                } = self
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("每日趋势").weak());
+                        for kind in ChartKind::ALL {
+                            ui.selectable_value(chart_kind, kind, kind.label());
+                        }
+                    });
+                    let data = chart::TrendData::collect(
+                        &agg.fleet_daily,
+                        chart_kind.window_days(),
+                        chrono::Local::now().date_naive(),
+                    );
+                    chart::draw(ui, *chart_kind, &data, *dark);
+                }
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.view, View::Hosts, "主机");
+                    ui.selectable_value(&mut self.view, View::Clients, "按客户端");
+                    ui.selectable_value(&mut self.view, View::Models, "按模型");
+                    ui.separator();
+                    ui.selectable_value(&mut self.period, PeriodKey::Today, PeriodKey::Today.label());
+                    ui.selectable_value(&mut self.period, PeriodKey::Month, PeriodKey::Month.label());
+                    ui.selectable_value(&mut self.period, PeriodKey::AllTime, PeriodKey::AllTime.label());
+                });
+                ui.add_space(6.0);
+
+                match &self.aggregate {
+                    Some(agg) => match self.view {
+                        View::Hosts => self.hosts_table(ui, agg),
+                        View::Clients => self.keys_table(ui, agg, false),
+                        View::Models => self.keys_table(ui, agg, true),
+                    },
+                    None => {
+                        ui.label(
+                            egui::RichText::new(
+                                "未找到设备记录 — 等待首次扫描完成，或先运行 `tokenmon collect --once`",
+                            )
+                            .weak(),
+                        );
+                    }
                 }
             });
-        });
-        ui.add_space(6.0);
-
-        match &self.aggregate {
-            Some(agg) => self.summary_band(ui, agg),
-            None => {
-                ui.label(egui::RichText::new("首次扫描进行中…").weak());
-            }
-        }
-        ui.add_space(6.0);
-
-        // Trend section: needs &mut chart_kind and a shared borrow of the
-        // aggregate at once, so split the field borrows instead of routing
-        // through a method that would hold both on `self`.
-        if let GuiApp {
-            aggregate: Some(agg),
-            chart_kind,
-            dark,
-            ..
-        } = self
-        {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("每日趋势").weak());
-                for kind in ChartKind::ALL {
-                    ui.selectable_value(chart_kind, kind, kind.label());
-                }
-            });
-            let data = chart::TrendData::collect(
-                &agg.fleet_daily,
-                chart_kind.window_days(),
-                chrono::Local::now().date_naive(),
-            );
-            chart::draw(ui, *chart_kind, &data, *dark);
-        }
-        ui.add_space(2.0);
-
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.view, View::Hosts, "主机");
-            ui.selectable_value(&mut self.view, View::Clients, "按客户端");
-            ui.selectable_value(&mut self.view, View::Models, "按模型");
-            ui.separator();
-            ui.selectable_value(&mut self.period, PeriodKey::Today, PeriodKey::Today.label());
-            ui.selectable_value(&mut self.period, PeriodKey::Month, PeriodKey::Month.label());
-            ui.selectable_value(&mut self.period, PeriodKey::AllTime, PeriodKey::AllTime.label());
-        });
-        ui.add_space(6.0);
-
-        match &self.aggregate {
-            Some(agg) => match self.view {
-                View::Hosts => self.hosts_table(ui, agg),
-                View::Clients => self.keys_table(ui, agg, false),
-                View::Models => self.keys_table(ui, agg, true),
-            },
-            None => {
-                ui.label(
-                    egui::RichText::new(
-                        "未找到设备记录 — 等待首次扫描完成，或先运行 `tokenmon collect --once`",
-                    )
-                    .weak(),
-                );
-            }
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            let dot = if self.status_is_error {
-                ERROR_RED
-            } else {
-                accent(self.dark)
-            };
-            ui.label(egui::RichText::new("●").size(10.0).color(dot));
-            if self.status_is_error {
-                ui.label(egui::RichText::new(&self.status).color(ERROR_RED));
-            } else {
-                ui.label(egui::RichText::new(&self.status).weak());
-            }
-            let countdown = self
-                .next_scan_at
-                .saturating_duration_since(Instant::now())
-                .as_secs();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(format!("下次扫描 {countdown}s")).weak());
-            });
-        });
     }
 
-    /// Statistics strip: three columns separated by hairlines (no floating
-    /// cards); the today column carries an accent tick on its left edge.
+    /// Statistics strip: three columns separated by short hairlines, and the
+    /// today column carries a small accent tick on its left edge. The guide
+    /// lines are painted *after* the content, sized to the measured strip —
+    /// painting inside the column callbacks would run them down the whole
+    /// panel (the child regions report the panel's leftover height there).
     fn summary_band(&self, ui: &mut egui::Ui, agg: &Aggregate) {
         let t = &agg.totals;
         let cards = [
@@ -270,23 +345,13 @@ impl GuiApp {
             ("全部", t.all_time.total_tokens, t.all_time.cost_usd),
         ];
         let dark = self.dark;
+        let top = ui.cursor().top();
+        let left = ui.min_rect().left();
+        let width = ui.available_width();
         ui.columns(3, |cols| {
             for (i, (col, (label, tokens, cost))) in cols.iter_mut().zip(cards).enumerate() {
-                let rect = col.max_rect();
                 if i == 0 {
-                    // Accent tick marks the "today" column without a box.
-                    col.painter().line_segment(
-                        [
-                            egui::pos2(rect.left() + 1.0, rect.top() + 4.0),
-                            egui::pos2(rect.left() + 1.0, rect.bottom() - 4.0),
-                        ],
-                        egui::Stroke::new(2.0, accent(dark)),
-                    );
-                } else {
-                    col.painter().line_segment(
-                        [egui::pos2(rect.left(), rect.top()), egui::pos2(rect.left(), rect.bottom())],
-                        egui::Stroke::new(1.0, hairline(dark)),
-                    );
+                    col.add_space(6.0);
                 }
                 col.vertical(|ui| {
                     ui.add_space(2.0);
@@ -307,6 +372,19 @@ impl GuiApp {
                 });
             }
         });
+        let bottom = ui.min_rect().bottom().max(top);
+        let painter = ui.painter();
+        for f in [1.0_f32, 2.0] {
+            let x = left + width * f / 3.0;
+            painter.line_segment(
+                [egui::pos2(x, top), egui::pos2(x, bottom)],
+                egui::Stroke::new(1.0, hairline(dark)),
+            );
+        }
+        painter.line_segment(
+            [egui::pos2(left + 1.5, top + 2.0), egui::pos2(left + 1.5, bottom - 2.0)],
+            egui::Stroke::new(2.0, accent(dark)),
+        );
     }
 
     fn hosts_table(&self, ui: &mut egui::Ui, agg: &Aggregate) {
@@ -598,11 +676,7 @@ pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
                     .storage
                     .and_then(|s| eframe::get_value::<ChartKind>(s, CHART_KEY))
                     .unwrap_or(ChartKind::Bars);
-                cc.egui_ctx.set_visuals(if dark {
-                    egui::Visuals::dark()
-                } else {
-                    egui::Visuals::light()
-                });
+                apply_theme(&cc.egui_ctx, dark);
                 Ok(Box::new(GuiApp::new(cfg, interval_secs, dark, chart_kind)))
             }),
         )
