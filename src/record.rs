@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Local, Months, NaiveDate, SecondsFormat, TimeZo
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// One host's usage snapshot, written to `devices/<deviceId>.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,6 +25,19 @@ pub struct DeviceRecord {
     pub today: Period,
     pub month: Period,
     pub all_time: Period,
+    /// Per-day totals (schema v3), local calendar day keys — the allTime
+    /// window expanded one entry per day, feeding the trend charts. Missing
+    /// on older records, so reads must default (the next scan rewrites it).
+    #[serde(default)]
+    pub daily: BTreeMap<String, DayTotal>,
+}
+
+/// One calendar day's authoritative totals for the trend series (v3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayTotal {
+    pub tokens: i64,
+    pub cost: f64,
 }
 
 /// Wall-clock windows the producing device stamped each snapshot with.
@@ -244,6 +257,7 @@ mod tests {
             today: Period::default(),
             month: Period::default(),
             all_time: Period::default(),
+            daily: BTreeMap::new(),
         }
     }
 

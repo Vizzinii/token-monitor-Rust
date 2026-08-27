@@ -1,4 +1,38 @@
-//! Shared display formatting for the TUI and the GUI.
+//! Shared display formatting and the quiet palette for TUI / GUI / charts.
+
+use eframe::egui;
+
+/// Error accent (status dot, error text).
+pub const ERROR_RED: egui::Color32 = egui::Color32::from_rgb(224, 67, 67);
+const ACCENT_DARK: egui::Color32 = egui::Color32::from_rgb(129, 199, 132);
+const ACCENT_LIGHT: egui::Color32 = egui::Color32::from_rgb(46, 125, 50);
+
+/// The single accent green (money, highlights) that reads on both themes.
+pub fn accent(dark: bool) -> egui::Color32 {
+    if dark {
+        ACCENT_DARK
+    } else {
+        ACCENT_LIGHT
+    }
+}
+
+/// Hairline separators (~10% ink), subtle enough to structure without boxing.
+pub fn hairline(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgba_premultiplied(230, 230, 230, 28)
+    } else {
+        egui::Color32::from_rgba_premultiplied(40, 40, 40, 36)
+    }
+}
+
+/// Hover wash for table rows, quieter than the hairline.
+pub fn hover_wash(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgba_premultiplied(255, 255, 255, 12)
+    } else {
+        egui::Color32::from_rgba_premultiplied(0, 0, 0, 14)
+    }
+}
 
 /// Thousands-separated token count, e.g. `49,339,887`.
 pub fn fmt_tokens(n: i64) -> String {

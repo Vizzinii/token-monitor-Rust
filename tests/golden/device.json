@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "deviceId": "desktop-a-3f8a2c",
   "hostname": "DESKTOP-A",
   "platform": "win32-x64",
@@ -63,6 +63,16 @@
     },
     "modelCosts": {
       "gpt-x": 50.0
+    }
+  },
+  "daily": {
+    "2026-08-25": {
+      "tokens": 10000,
+      "cost": 50.0
+    },
+    "2026-08-24": {
+      "tokens": 7500,
+      "cost": 37.5
     }
   }
 }

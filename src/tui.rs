@@ -403,6 +403,7 @@ mod tests {
             today: period_with(device_id, 100),
             month: period_with(device_id, 1000),
             all_time: period_with(device_id, 10000),
+            daily: BTreeMap::new(),
         }
     }
 

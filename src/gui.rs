@@ -10,46 +10,16 @@ use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
 use crate::aggregate::{aggregate_records, Aggregate, DeviceRow, FleetPeriods};
+use crate::chart::{self, ChartKind};
 use crate::config::Config;
-use crate::format::{age_str, fmt_tokens};
+use crate::format::{accent, age_str, fmt_tokens, hairline, hover_wash, ERROR_RED};
 use crate::record::Period;
 use crate::scan::collect_device_record;
 use crate::store;
 
-/// Storage key for the persisted dark/light theme choice.
+/// Storage keys for persisted preferences.
 const THEME_KEY: &str = "theme_dark";
-
-/// Palette stays quiet on purpose: greys carry the layout and a single accent
-/// green marks money and highlights. Every tone reads on both themes.
-const ERROR_RED: egui::Color32 = egui::Color32::from_rgb(224, 67, 67);
-const ACCENT_DARK: egui::Color32 = egui::Color32::from_rgb(129, 199, 132);
-const ACCENT_LIGHT: egui::Color32 = egui::Color32::from_rgb(46, 125, 50);
-
-fn accent(dark: bool) -> egui::Color32 {
-    if dark {
-        ACCENT_DARK
-    } else {
-        ACCENT_LIGHT
-    }
-}
-
-/// Hairline separators (~10% ink), subtle enough to structure without boxing.
-fn hairline(dark: bool) -> egui::Color32 {
-    if dark {
-        egui::Color32::from_rgba_premultiplied(230, 230, 230, 28)
-    } else {
-        egui::Color32::from_rgba_premultiplied(40, 40, 40, 36)
-    }
-}
-
-/// Hover wash for table rows, quieter than the hairline.
-fn hover_wash(dark: bool) -> egui::Color32 {
-    if dark {
-        egui::Color32::from_rgba_premultiplied(255, 255, 255, 12)
-    } else {
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 14)
-    }
-}
+const CHART_KEY: &str = "chart_kind";
 
 /// One finished scan pass: the aggregate to render plus a status line, or
 /// the failure text (the previous aggregate stays on screen).
@@ -94,12 +64,13 @@ pub struct GuiApp {
     next_scan_at: Instant,
     scanning: bool,
     dark: bool,
+    chart_kind: ChartKind,
     tx: Sender<ScanMsg>,
     rx: Receiver<ScanMsg>,
 }
 
 impl GuiApp {
-    fn new(cfg: Config, interval_secs: u64, dark: bool) -> Self {
+    fn new(cfg: Config, interval_secs: u64, dark: bool, chart_kind: ChartKind) -> Self {
         let (tx, rx) = mpsc::channel();
         GuiApp {
             cfg,
@@ -112,6 +83,7 @@ impl GuiApp {
             next_scan_at: Instant::now(),
             scanning: false,
             dark,
+            chart_kind,
             tx,
             rx,
         }
@@ -173,6 +145,7 @@ impl eframe::App for GuiApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, THEME_KEY, &self.dark);
+        eframe::set_value(storage, CHART_KEY, &self.chart_kind);
     }
 }
 
@@ -212,6 +185,31 @@ impl GuiApp {
             }
         }
         ui.add_space(6.0);
+
+        // Trend section: needs &mut chart_kind and a shared borrow of the
+        // aggregate at once, so split the field borrows instead of routing
+        // through a method that would hold both on `self`.
+        if let GuiApp {
+            aggregate: Some(agg),
+            chart_kind,
+            dark,
+            ..
+        } = self
+        {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("每日趋势").weak());
+                for kind in ChartKind::ALL {
+                    ui.selectable_value(chart_kind, kind, kind.label());
+                }
+            });
+            let data = chart::TrendData::collect(
+                &agg.fleet_daily,
+                chart_kind.window_days(),
+                chrono::Local::now().date_naive(),
+            );
+            chart::draw(ui, *chart_kind, &data, *dark);
+        }
+        ui.add_space(2.0);
 
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Hosts, "主机");
@@ -587,24 +585,28 @@ pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
             .with_title("tokenmon"),
         ..Default::default()
     };
-    eframe::run_native(
-        "tokenmon",
-        options,
-        Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx);
-            let dark = cc
-                .storage
-                .and_then(|s| eframe::get_value(s, THEME_KEY))
-                .unwrap_or(true);
-            cc.egui_ctx.set_visuals(if dark {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            });
-            Ok(Box::new(GuiApp::new(cfg, interval_secs, dark)))
-        }),
-    )
-    .map_err(|err| format!("GUI 启动失败: {err}"))
+        eframe::run_native(
+            "tokenmon",
+            options,
+            Box::new(move |cc| {
+                install_fonts(&cc.egui_ctx);
+                let dark = cc
+                    .storage
+                    .and_then(|s| eframe::get_value::<bool>(s, THEME_KEY))
+                    .unwrap_or(true);
+                let chart_kind = cc
+                    .storage
+                    .and_then(|s| eframe::get_value::<ChartKind>(s, CHART_KEY))
+                    .unwrap_or(ChartKind::Bars);
+                cc.egui_ctx.set_visuals(if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                });
+                Ok(Box::new(GuiApp::new(cfg, interval_secs, dark, chart_kind)))
+            }),
+        )
+        .map_err(|err| format!("GUI 启动失败: {err}"))
 }
 
 #[cfg(test)]
@@ -650,6 +652,7 @@ mod tests {
             today: p.clone(),
             month: p.clone(),
             all_time: p,
+            daily: BTreeMap::new(),
         }
     }
 
@@ -658,7 +661,7 @@ mod tests {
             data_dir: std::env::temp_dir(),
             ..Default::default()
         };
-        GuiApp::new(cfg, 60, true)
+        GuiApp::new(cfg, 60, true, ChartKind::Bars)
     }
 
     #[test]

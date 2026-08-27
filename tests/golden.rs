@@ -3,7 +3,7 @@
 //! same values — so a renamed field, a dropped field, or a new field all
 //! fail here before they can silently corrupt the multi-device aggregation.
 
-use tokenmon::record::{DeviceRecord, Period, PeriodWindows, Window, SCHEMA_VERSION};
+use tokenmon::record::{DeviceRecord, DayTotal, Period, PeriodWindows, Window, SCHEMA_VERSION};
 
 fn canonical_record() -> DeviceRecord {
     DeviceRecord {
@@ -25,6 +25,24 @@ fn canonical_record() -> DeviceRecord {
         today: period(100, 0.5),
         month: period(1000, 5.0),
         all_time: period(10000, 50.0),
+        daily: [
+            (
+                "2026-08-25".to_string(),
+                DayTotal {
+                    tokens: 10000,
+                    cost: 50.0,
+                },
+            ),
+            (
+                "2026-08-24".to_string(),
+                DayTotal {
+                    tokens: 7500,
+                    cost: 37.5,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
     }
 }
 
@@ -74,6 +92,7 @@ fn golden_file_uses_camel_case_fields() {
         "today",
         "month",
         "allTime",
+        "daily",
     ] {
         assert!(obj.contains_key(key), "golden missing {key}");
     }
@@ -95,4 +114,32 @@ fn golden_file_uses_camel_case_fields() {
     let windows = obj["periodWindows"].as_object().unwrap();
     assert!(windows["today"].as_object().unwrap().contains_key("endsAt"));
     assert!(windows["today"].as_object().unwrap().contains_key("key"));
+}
+
+#[test]
+fn golden_daily_entries_use_camel_case_fields() {
+    let golden: serde_json::Value =
+        serde_json::from_str(include_str!("golden/device.json")).unwrap();
+    let days = golden["daily"].as_object().expect("daily map present");
+    assert!(!days.is_empty(), "golden should lock the daily shape");
+    for day in days.values() {
+        let day = day.as_object().unwrap();
+        assert!(day.contains_key("tokens"), "DayTotal missing tokens");
+        assert!(day.contains_key("cost"), "DayTotal missing cost");
+        assert_eq!(day.len(), 2, "DayTotal grew keys without a golden update");
+    }
+}
+
+/// Older device files (schema v1/v2) carry no `daily`; they must read as an
+/// empty series so a mixed-version fleet keeps aggregating until every host
+/// rewrites its record.
+#[test]
+fn older_records_without_daily_read_as_empty_map() {
+    let mut v: serde_json::Value =
+        serde_json::from_str(include_str!("golden/device.json")).unwrap();
+    let obj = v.as_object_mut().unwrap();
+    obj.remove("daily");
+    obj.insert("schemaVersion".to_string(), serde_json::json!(2));
+    let record: DeviceRecord = serde_json::from_value(v).expect("v2 record deserializes");
+    assert!(record.daily.is_empty());
 }

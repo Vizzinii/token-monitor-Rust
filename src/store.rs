@@ -202,6 +202,8 @@ mod tests {
     use super::*;
     use crate::record::{Period, PeriodWindows, Window, SCHEMA_VERSION};
 
+    use std::collections::BTreeMap;
+
     fn record(device_id: &str, updated_at: &str) -> DeviceRecord {
         DeviceRecord {
             schema_version: SCHEMA_VERSION,
@@ -222,6 +224,7 @@ mod tests {
             today: Period::default(),
             month: Period::default(),
             all_time: Period::default(),
+            daily: BTreeMap::new(),
         }
     }
 

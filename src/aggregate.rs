@@ -3,7 +3,9 @@
 //! renders. Semantics ported from `src/shared/usage.js` `aggregateDevices`:
 //! today/month drop out once their window ended, allTime never expires.
 
-use crate::record::{add_period_into, is_period_expired, DeviceRecord, Period};
+use crate::record::{add_period_into, is_period_expired, DayTotal, DeviceRecord, Period};
+
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Default)]
 pub struct FleetPeriods {
@@ -30,6 +32,10 @@ pub struct DeviceRow {
 #[derive(Debug, Clone, Default)]
 pub struct Aggregate {
     pub totals: FleetPeriods,
+    /// Summed per-day trend series across all devices (v3). Follows the
+    /// allTime semantics: windows never expire, so every record contributes
+    /// regardless of freshness.
+    pub fleet_daily: BTreeMap<String, DayTotal>,
     pub devices: Vec<DeviceRow>,
 }
 
@@ -58,6 +64,11 @@ pub fn aggregate_records(records: &[DeviceRecord], now_ms: i64) -> Aggregate {
             add_period_into(&mut agg.totals.month, &record.month);
         }
         add_period_into(&mut agg.totals.all_time, &record.all_time);
+        for (date, day) in &record.daily {
+            let sum = agg.fleet_daily.entry(date.clone()).or_default();
+            sum.tokens += day.tokens;
+            sum.cost += day.cost;
+        }
     }
     agg.devices.sort_by(|a, b| a.device_id.cmp(&b.device_id));
     // Match the JS aggregate's cost precision so repeated sums stay stable.
@@ -70,6 +81,9 @@ pub fn aggregate_records(records: &[DeviceRecord], now_ms: i64) -> Aggregate {
         for cost in period.model_costs.values_mut() {
             *cost = (*cost * 1_000_000.0).round() / 1_000_000.0;
         }
+    }
+    for day in agg.fleet_daily.values_mut() {
+        day.cost = (day.cost * 1_000_000.0).round() / 1_000_000.0;
     }
     agg
 }
@@ -123,6 +137,7 @@ mod tests {
             today: period(100, 1.0, &[("codex", 100)], &[("gpt-x", 100)]),
             month: period(1000, 10.0, &[("codex", 1000)], &[("gpt-x", 1000)]),
             all_time: period(10000, 100.0, &[("codex", 10000)], &[("gpt-x", 10000)]),
+            daily: BTreeMap::new(),
         }
     }
 
@@ -181,6 +196,30 @@ mod tests {
         b.today.cost_usd = 0.0000001;
         let agg = aggregate_records(&[a, b], NOW_MS);
         assert_eq!(agg.totals.today.cost_usd, 0.123457);
+    }
+
+    #[test]
+    fn fleet_daily_sums_across_devices_even_expired() {
+        // host-b is stale (both windows closed) yet still contributes its
+        // days — the series follows allTime, which never expires.
+        let mut a = record("host-a", "2026-08-25T09:00:00.000Z", TODAY_OPEN, MONTH_OPEN);
+        let mut b = record("host-b", "2026-08-24T09:00:00.000Z", TODAY_CLOSED, MONTH_OPEN);
+        a.daily.insert(
+            "2026-08-20".to_string(),
+            DayTotal { tokens: 70, cost: 0.7 },
+        );
+        a.daily.insert(
+            "2026-08-21".to_string(),
+            DayTotal { tokens: 10, cost: 0.1 },
+        );
+        b.daily.insert(
+            "2026-08-20".to_string(),
+            DayTotal { tokens: 50, cost: 0.5 },
+        );
+        let agg = aggregate_records(&[a, b], NOW_MS);
+        assert_eq!(agg.fleet_daily["2026-08-20"].tokens, 120);
+        assert_eq!(agg.fleet_daily["2026-08-20"].cost, 1.2);
+        assert_eq!(agg.fleet_daily["2026-08-21"].tokens, 10);
     }
 
     #[test]
