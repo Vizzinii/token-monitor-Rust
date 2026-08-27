@@ -6,4 +6,5 @@ pub mod pricing;
 pub mod record;
 pub mod scan;
 pub mod store;
+pub mod trae_local;
 pub mod tui;

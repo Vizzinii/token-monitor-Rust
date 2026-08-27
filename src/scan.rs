@@ -10,6 +10,7 @@ use tokscale_core::{
 use crate::config::Config;
 use crate::pricing;
 use crate::record::{self, compute_period_windows, DeviceRecord, Period, SCHEMA_VERSION};
+use crate::trae_local;
 
 /// One full scan for this device. Takes `now` once up front and threads it
 /// through bucketing and the period windows so a local midnight cannot split
@@ -32,7 +33,20 @@ pub async fn collect_device_record(cfg: &Config) -> Result<DeviceRecord, String>
         worktree_rollup: WorktreeRollup::default(),
         scanner_settings: Default::default(),
     };
-    let graph = generate_local_graph_report(options).await?;
+    let mut graph = generate_local_graph_report(options).await?;
+    // Trae's cloud usage API keeps only single-request counts per session
+    // (~6x under-count); when a trae-local.json snapshot exists it carries the
+    // authoritative per-day totals and replaces the synced contributions. The
+    // snapshot stores tokens only — model costs come from the same
+    // model-pricing.json file the user edits (read fresh each scan, so price
+    // edits apply to Trae rows too).
+    let trae_prices = pricing::active_model_pricing_path(cfg.netdisk_dir.as_deref())
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<crate::pricing::ModelPricingFile>(&text).ok())
+        .map(|file| file.models.into_iter().collect());
+    if trae_local::apply(&mut graph, &cfg.data_dir, trae_prices.as_ref()) {
+        eprintln!("[tokenmon] trae contributions replaced by local snapshot");
+    }
     Ok(build_record(&graph, now, cfg))
 }
 

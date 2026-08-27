@@ -160,7 +160,19 @@ pub fn read_device_files_from(dirs: &[&Path]) -> Vec<DeviceRecord> {
                 continue;
             };
             let Ok(record) = serde_json::from_str::<DeviceRecord>(&content) else {
-                eprintln!("[tokenmon] skipping unparseable device file: {}", path.display());
+                // The data dirs also hold non-device JSON (model-pricing.json,
+                // trae-local.json, …) that passes the filename whitelist. A
+                // file without a `deviceId` key is not a device record at all —
+                // skip it silently instead of alarming the user. Only a file
+                // that looks like a device record but fails to parse deserves
+                // a warning.
+                let looks_like_device = serde_json::from_str::<serde_json::Value>(&content)
+                    .ok()
+                    .map(|v| v.get("deviceId").is_some())
+                    .unwrap_or(false);
+                if looks_like_device {
+                    eprintln!("[tokenmon] skipping unparseable device file: {}", path.display());
+                }
                 continue;
             };
             let updated_at = chrono::DateTime::parse_from_rfc3339(&record.updated_at)
@@ -237,6 +249,30 @@ mod tests {
         assert!(path.ends_with("host-a-123456.json"));
         let read = read_device_files(&dir);
         assert_eq!(read.len(), 1);
+        assert_eq!(read[0].device_id, "host-a-123456");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_device_json_in_data_dirs_is_skipped_silently() {
+        // The data dirs legitimately hold model-pricing.json / trae-local.json
+        // (whitelisted names, not device records); they must not surface as
+        // records, and a broken device-like file must not be returned either.
+        let dir = temp_dir("non-device-json");
+        write_device_file(&record("host-a-123456", "2026-08-25T02:00:00.000Z"), &dir).unwrap();
+        fs::write(dir.join("model-pricing.json"), r#"{"models":{}}"#).unwrap();
+        fs::write(
+            dir.join("trae-local.json"),
+            r#"{"client":"trae","days":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("broken-device.json"),
+            r#"{"deviceId":"host-x","no":"toolong"}"#,
+        )
+        .unwrap();
+        let read = read_device_files_from(&[&dir]);
+        assert_eq!(read.len(), 1, "only the valid device record is returned");
         assert_eq!(read[0].device_id, "host-a-123456");
         let _ = fs::remove_dir_all(&dir);
     }
