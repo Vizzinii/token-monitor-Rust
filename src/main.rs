@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! tokenmon CLI — M1: `collect --once`; M2: `tui` (60s tick, q/r keys).
 
 use std::process::ExitCode;
@@ -122,14 +123,82 @@ fn main() -> ExitCode {
     }
 }
 
-/// Waits for a key press when the process was launched by double-clicking the
-/// exe (a console window closes as soon as the process exits). Reading stdin
-/// returns immediately on EOF, so piped/scripted runs never hang.
-fn pause_for_user() {
-    use std::io::Read;
-    println!("\n[tokenmon] press Enter to exit…");
-    let mut buf = [0u8; 1];
-    let _ = std::io::stdin().lock().read(&mut buf);
+/// Reports a launch error. When the exe was double-clicked we are a GUI
+/// subsystem process with no console, so Windows shows a message box; terminal
+/// runs keep stderr (plus a key press on platforms that still have a console).
+#[cfg(windows)]
+fn report_launch_error(message: &str, double_clicked: bool) {
+    if double_clicked {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = "tokenmon".encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: NUL-terminated wide strings; there is no owner window when a
+        // double-clicked launch fails before the GUI opens.
+        unsafe {
+            MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
+        }
+    } else {
+        eprintln!("[tokenmon] {message}");
+    }
+}
+
+/// Non-Windows builds keep the original console behavior: print the error and,
+/// on a double-clicked launch, wait for a key so the message stays readable.
+#[cfg(not(windows))]
+fn report_launch_error(message: &str, double_clicked: bool) {
+    eprintln!("[tokenmon] {message}");
+    if double_clicked {
+        use std::io::Read;
+        println!("\n[tokenmon] press Enter to exit…");
+        let mut buf = [0u8; 1];
+        let _ = std::io::stdin().lock().read(&mut buf);
+    }
+}
+
+/// One-time startup note: which `model-pricing.json` is active, and that
+/// pricing is snapshotted at process start (tokscale reads the file once per
+/// process), so edits require a full exit + relaunch to take effect.
+fn print_pricing_source(cfg: &config::Config) {
+    match pricing::active_model_pricing_path(cfg.netdisk_dir.as_deref()) {
+        Some(path) => eprintln!(
+            "[tokenmon] model pricing source: {} — pricing is loaded once at process start; fully exit before relaunching to apply edits",
+            path.display()
+        ),
+        None => eprintln!("[tokenmon] no model-pricing.json configured; custom prices off"),
+    }
+}
+
+/// Named-mutex guard so a second GUI/TUI process cannot run alongside the
+/// first: two instances both scan every 60s and overwrite the same device
+/// file, which made pricing edits look ineffective after "reopening" the exe.
+/// The kernel releases the mutex when the owner exits, so a crashed instance
+/// never blocks the next launch. `collect`/`pricing` stay unguarded (they are
+/// short-lived and single-shot).
+#[cfg(windows)]
+fn single_instance_guard() -> bool {
+    use std::iter::once;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    const NAME: &str = "Local\\tokenmon-single-instance";
+    let mut wide: Vec<u16> = NAME.encode_utf16().collect();
+    wide.extend(once(0));
+    // SAFETY: fixed ASCII name, null security attributes.
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, wide.as_ptr()) };
+    if handle.is_null() {
+        return true; // mutex unavailable — do not block the launch
+    }
+    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if already_running {
+        // SAFETY: handle came from CreateMutexW and is open for close.
+        unsafe { CloseHandle(handle) };
+    }
+    !already_running
+}
+
+#[cfg(not(windows))]
+fn single_instance_guard() -> bool {
+    true
 }
 
 fn run_collect(args: &Args) -> ExitCode {
@@ -138,6 +207,7 @@ fn run_collect(args: &Args) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let cfg = config::load(args.clients.clone(), args.since.clone());
+    print_pricing_source(&cfg);
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
@@ -255,29 +325,39 @@ fn run_pricing() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_gui(args: &Args, pause_on_error: bool) -> ExitCode {
+fn run_gui(args: &Args, double_clicked: bool) -> ExitCode {
+    if !single_instance_guard() {
+        report_launch_error(
+            "another tokenmon instance is already running; this launch exits (see the existing window)",
+            double_clicked,
+        );
+        return ExitCode::SUCCESS;
+    }
     let cfg = config::load(args.clients.clone(), args.since.clone());
+    print_pricing_source(&cfg);
     match gui::run(cfg, args.interval_secs) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("[tokenmon] {message}");
-            if pause_on_error {
-                pause_for_user();
-            }
+            report_launch_error(&message, double_clicked);
             ExitCode::FAILURE
         }
     }
 }
 
-fn run_tui(args: &Args, pause_on_error: bool) -> ExitCode {
+fn run_tui(args: &Args, double_clicked: bool) -> ExitCode {
+    if !single_instance_guard() {
+        report_launch_error(
+            "another tokenmon instance is already running; this launch exits (see the existing window)",
+            double_clicked,
+        );
+        return ExitCode::SUCCESS;
+    }
     let cfg = config::load(args.clients.clone(), args.since.clone());
+    print_pricing_source(&cfg);
     match tui::run(cfg, args.interval_secs) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("[tokenmon] {message}");
-            if pause_on_error {
-                pause_for_user();
-            }
+            report_launch_error(&message, double_clicked);
             ExitCode::FAILURE
         }
     }
