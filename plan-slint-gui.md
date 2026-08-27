@@ -124,8 +124,8 @@ release 构建；部署：taskkill 现存进程 → cp /d/token-monitor/tokenmon
  文档/提交收尾干净。
 
 附录 A：版本登记（会话 1 填写）
-slint = ……；slint-build = ……；renderer 特性……；
-许可核查结论（GPLv3 vs 免费桌面许可的选择依据）一句结论。
+slint = "1" → 解析 1.14.1；slint-build = "1" → 1.14.1；renderer 特性：默认 features = backend-winit + renderer-femtovg（i-slint-renderer-femtovg 1.14.1，无 Qt / software / skia）。
+许可核查结论：个人 MIT 桌面项目采用 Slint 的「Royalty-free Desktop, Mobile, and Web Applications License v2.0」可行——tokenmon 是本地安装运行的一般用途桌面应用（非嵌入式、不单独分发 Slint、不暴露其 API），与项目自身 MIT 许可不冲突；与 GPLv3 相比，免版税许可不使整个应用连带 GPL，故取免版税许可。须履行归因条件：在顶部菜单可达的「关于」界面显示 AboutSlint（无公开下载网页，走 License §2(a)），后续会话做 About 入口时落。
 附录 B：色彩 token 映射表（会话 2 填写）
 | css 变量 | 值 | Theme 属性名 | 深色对应值 |
 | --- | --- | --- | --- |

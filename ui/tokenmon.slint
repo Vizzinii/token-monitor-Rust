@@ -1,0 +1,12 @@
+// tokenmon Slint GUI — session 1 (B0) skeleton: an empty window.
+// Theme tokens, layout, and data bindings land in later sessions (B1a+).
+// Note: on Window, `width`/`height` pin a fixed size, so the initial size is
+// expressed via `preferred-*` and the resize floor via `min-*` (per the Slint
+// 1.14 builtin docs).
+export component MainWindow inherits Window {
+    title: "tokenmon";
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    min-width: 960px;
+    min-height: 640px;
+}

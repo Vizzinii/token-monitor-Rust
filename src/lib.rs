@@ -6,6 +6,7 @@ pub mod gui;
 pub mod pricing;
 pub mod record;
 pub mod scan;
+pub mod slint_ui;
 pub mod store;
 pub mod trae_local;
 pub mod tui;

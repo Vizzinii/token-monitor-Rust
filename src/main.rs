@@ -7,6 +7,7 @@ use tokenmon::config;
 use tokenmon::gui;
 use tokenmon::pricing;
 use tokenmon::scan::collect_device_record;
+use tokenmon::slint_ui;
 use tokenmon::store::{self, MirrorOutcome};
 use tokenmon::tui;
 
@@ -21,7 +22,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: tokenmon <gui | tui [--interval SECS] | collect --once [--clients a,b] [--since YYYY-MM-DD] | pricing>\n       (no arguments opens the GUI — handy for double-clicking the exe)".to_string()
+    "usage: tokenmon <gui | tui [--interval SECS] | collect --once [--clients a,b] [--since YYYY-MM-DD] | pricing>\n       (no arguments opens the GUI — handy for double-clicking the exe)\n       dev-gui: Slint GUI in development (temporary)".to_string()
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -113,6 +114,7 @@ fn main() -> ExitCode {
         Ok(args) => match args.subcommand.as_str() {
             "collect" => run_collect(&args),
             "gui" => run_gui(&args, false),
+            "dev-gui" => run_dev_gui(&args, false),
             "tui" => run_tui(&args, false),
             "pricing" => run_pricing(),
             other => {
@@ -323,6 +325,26 @@ fn run_pricing() -> ExitCode {
     println!("removing an entry (or the file) restores the pulled price. A scan applies");
     println!("the change; the TUI re-reads pricing at process start, so restart it.");
     ExitCode::SUCCESS
+}
+
+/// Temporary development entry for the new Slint GUI (session 1 skeleton);
+/// removed once the Slint UI replaces the eframe GUI (milestone B5).
+fn run_dev_gui(args: &Args, double_clicked: bool) -> ExitCode {
+    if !single_instance_guard() {
+        report_launch_error(
+            "another tokenmon instance is already running; this launch exits (see the existing window)",
+            double_clicked,
+        );
+        return ExitCode::SUCCESS;
+    }
+    let cfg = config::load(args.clients.clone(), args.since.clone());
+    match slint_ui::run(cfg, args.interval_secs) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            report_launch_error(&message, double_clicked);
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn run_gui(args: &Args, double_clicked: bool) -> ExitCode {
