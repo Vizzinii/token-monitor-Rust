@@ -376,6 +376,13 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
+    /// An `ends_at` strictly after the real wall clock, so windows crafted
+    /// with it never expire mid-test (refresh paths aggregate with real now).
+    fn future_ends_at() -> String {
+        (chrono::Utc::now() + chrono::Duration::days(32))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    }
+
     fn fake_record(device_id: &str, updated_at: &str, today_ends_at: &str) -> DeviceRecord {
         DeviceRecord {
             schema_version: SCHEMA_VERSION,
@@ -390,7 +397,7 @@ mod tests {
                 },
                 month: Window {
                     key: "2026-08".to_string(),
-                    ends_at: "2026-09-01T00:00:00.000Z".to_string(),
+                    ends_at: future_ends_at(),
                 },
             },
             today: period_with(device_id, 100),
@@ -492,7 +499,7 @@ mod tests {
     fn refresh_success_updates_record_and_writes_file() {
         let cfg = cfg_with_temp_dir("success");
         let mut app = test_app(None);
-        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", "2026-08-26T00:00:00.000Z")));
+        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", &future_ends_at())));
         assert!(app.status.starts_with("updated "));
         let agg = app.aggregate.expect("aggregate built from disk");
         assert_eq!(agg.devices.len(), 1);
@@ -518,7 +525,7 @@ mod tests {
         std::fs::write(&netdisk, "not a directory").unwrap();
         cfg.netdisk_dir = Some(netdisk.clone());
         let mut app = test_app(None);
-        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", "2026-08-26T00:00:00.000Z")));
+        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", &future_ends_at())));
         // A broken mirror must surface in the status line without failing the
         // tick: the local write stands and the aggregate still builds.
         assert!(app.status.contains("mirror failed"), "status: {}", app.status);
@@ -533,7 +540,7 @@ mod tests {
         let cfg = cfg_with_temp_dir("reschedule");
         let mut app = test_app(None);
         let before = app.next_scan_at;
-        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", "2026-08-26T00:00:00.000Z")));
+        refresh_with(&cfg, &mut app, |_| Ok(fake_record("host-a", "2026-08-25T09:00:00.000Z", &future_ends_at())));
         assert!(app.next_scan_at > before);
         assert!(app.next_scan_at.duration_since(Instant::now()) >= Duration::from_secs(59));
         let _ = std::fs::remove_dir_all(&cfg.data_dir);
@@ -623,14 +630,14 @@ mod tests {
             serde_json::to_string(&fake_record(
                 "host-b",
                 "2026-08-25T09:59:00.000Z",
-                "2026-08-26T00:00:00.000Z",
+                &future_ends_at(),
             ))
             .unwrap(),
         )
         .unwrap();
         let mut app = test_app(None);
         refresh_with(&cfg, &mut app, |_| {
-            Ok(fake_record("host-a", "2026-08-25T10:00:00.000Z", "2026-08-26T00:00:00.000Z"))
+            Ok(fake_record("host-a", "2026-08-25T10:00:00.000Z", &future_ends_at()))
         });
         let agg = app.aggregate.as_ref().expect("aggregate built");
         assert_eq!(agg.devices.len(), 2, "self + remote host via mirror");

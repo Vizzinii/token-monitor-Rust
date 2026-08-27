@@ -16,6 +16,41 @@ use crate::record::Period;
 use crate::scan::collect_device_record;
 use crate::store;
 
+/// Storage key for the persisted dark/light theme choice.
+const THEME_KEY: &str = "theme_dark";
+
+/// Palette stays quiet on purpose: greys carry the layout and a single accent
+/// green marks money and highlights. Every tone reads on both themes.
+const ERROR_RED: egui::Color32 = egui::Color32::from_rgb(224, 67, 67);
+const ACCENT_DARK: egui::Color32 = egui::Color32::from_rgb(129, 199, 132);
+const ACCENT_LIGHT: egui::Color32 = egui::Color32::from_rgb(46, 125, 50);
+
+fn accent(dark: bool) -> egui::Color32 {
+    if dark {
+        ACCENT_DARK
+    } else {
+        ACCENT_LIGHT
+    }
+}
+
+/// Hairline separators (~10% ink), subtle enough to structure without boxing.
+fn hairline(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgba_premultiplied(230, 230, 230, 28)
+    } else {
+        egui::Color32::from_rgba_premultiplied(40, 40, 40, 36)
+    }
+}
+
+/// Hover wash for table rows, quieter than the hairline.
+fn hover_wash(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgba_premultiplied(255, 255, 255, 12)
+    } else {
+        egui::Color32::from_rgba_premultiplied(0, 0, 0, 14)
+    }
+}
+
 /// One finished scan pass: the aggregate to render plus a status line, or
 /// the failure text (the previous aggregate stays on screen).
 type ScanPayload = Result<(Aggregate, String), String>;
@@ -58,12 +93,13 @@ pub struct GuiApp {
     status_is_error: bool,
     next_scan_at: Instant,
     scanning: bool,
+    dark: bool,
     tx: Sender<ScanMsg>,
     rx: Receiver<ScanMsg>,
 }
 
 impl GuiApp {
-    fn new(cfg: Config, interval_secs: u64) -> Self {
+    fn new(cfg: Config, interval_secs: u64, dark: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         GuiApp {
             cfg,
@@ -75,6 +111,7 @@ impl GuiApp {
             status_is_error: false,
             next_scan_at: Instant::now(),
             scanning: false,
+            dark,
             tx,
             rx,
         }
@@ -123,43 +160,59 @@ impl eframe::App for GuiApp {
         }
         // Keeps the countdown and the periodic scan ticking even without input.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        self.draw_ui(ui);
+        if ui.style().visuals.dark_mode != self.dark {
+            ui.ctx().set_visuals(if self.dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+        }
+        // The App::ui handle has no margin/background; wrap for a proper panel.
+        egui::Frame::central_panel(&ui.style()).show(ui, |ui| self.draw_ui(ui));
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, THEME_KEY, &self.dark);
     }
 }
 
 impl GuiApp {
     fn draw_ui(&mut self, ui: &mut egui::Ui) {
+        // Header: brand + device identity on the left, theme toggle + scan on
+        // the right.
         ui.horizontal(|ui| {
-            ui.label(format!(
-                "{} host={} platform={}",
-                crate::record::device_id_from_hostname(&self.cfg.hostname),
-                self.cfg.hostname,
-                self.cfg.platform
-            ));
+            ui.label(egui::RichText::new("tokenmon").size(20.0).strong());
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · host={} · platform={}",
+                    crate::record::device_id_from_hostname(&self.cfg.hostname),
+                    self.cfg.hostname,
+                    self.cfg.platform
+                ))
+                .weak(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let theme_label = if self.dark { "浅色" } else { "深色" };
+                if ui.button(theme_label).on_hover_text("切换界面主题").clicked() {
+                    self.dark = !self.dark;
+                }
+                if self.scanning {
+                    ui.spinner();
+                } else if ui.button("立即扫描").clicked() {
+                    self.start_scan();
+                }
+            });
         });
+        ui.add_space(6.0);
+
         match &self.aggregate {
-            Some(agg) => {
-                let t = &agg.totals;
-                ui.horizontal(|ui| {
-                    ui.strong(format!(
-                        "fleet tokens  今天 {} · 本月 {} · 全部 {}",
-                        fmt_tokens(t.today.total_tokens),
-                        fmt_tokens(t.month.total_tokens),
-                        fmt_tokens(t.all_time.total_tokens),
-                    ));
-                });
-                ui.horizontal(|ui| {
-                    ui.strong(format!(
-                        "fleet cost  今天 ${:.6} · 本月 ${:.6} · 全部 ${:.6}",
-                        t.today.cost_usd, t.month.cost_usd, t.all_time.cost_usd,
-                    ));
-                });
-            }
+            Some(agg) => self.summary_band(ui, agg),
             None => {
-                ui.label("首次扫描进行中…");
+                ui.label(egui::RichText::new("首次扫描进行中…").weak());
             }
         }
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Hosts, "主机");
             ui.selectable_value(&mut self.view, View::Clients, "按客户端");
@@ -168,15 +221,9 @@ impl GuiApp {
             ui.selectable_value(&mut self.period, PeriodKey::Today, PeriodKey::Today.label());
             ui.selectable_value(&mut self.period, PeriodKey::Month, PeriodKey::Month.label());
             ui.selectable_value(&mut self.period, PeriodKey::AllTime, PeriodKey::AllTime.label());
-            ui.separator();
-            if self.scanning {
-                ui.spinner();
-                ui.label("扫描中…");
-            } else if ui.button("立即扫描").clicked() {
-                self.start_scan();
-            }
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
+
         match &self.aggregate {
             Some(agg) => match self.view {
                 View::Hosts => self.hosts_table(ui, agg),
@@ -184,121 +231,203 @@ impl GuiApp {
                 View::Models => self.keys_table(ui, agg, true),
             },
             None => {
-                ui.label("未找到设备记录 — 等待首次扫描完成，或先运行 `tokenmon collect --once`");
+                ui.label(
+                    egui::RichText::new(
+                        "未找到设备记录 — 等待首次扫描完成，或先运行 `tokenmon collect --once`",
+                    )
+                    .weak(),
+                );
             }
         }
         ui.separator();
         ui.horizontal(|ui| {
-            if self.status_is_error {
-                ui.colored_label(egui::Color32::LIGHT_RED, &self.status);
+            let dot = if self.status_is_error {
+                ERROR_RED
             } else {
-                ui.label(&self.status);
+                accent(self.dark)
+            };
+            ui.label(egui::RichText::new("●").size(10.0).color(dot));
+            if self.status_is_error {
+                ui.label(egui::RichText::new(&self.status).color(ERROR_RED));
+            } else {
+                ui.label(egui::RichText::new(&self.status).weak());
             }
             let countdown = self
                 .next_scan_at
                 .saturating_duration_since(Instant::now())
                 .as_secs();
-            ui.label(format!("下次扫描 {countdown}s"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(format!("下次扫描 {countdown}s")).weak());
+            });
+        });
+    }
+
+    /// Statistics strip: three columns separated by hairlines (no floating
+    /// cards); the today column carries an accent tick on its left edge.
+    fn summary_band(&self, ui: &mut egui::Ui, agg: &Aggregate) {
+        let t = &agg.totals;
+        let cards = [
+            ("今天", t.today.total_tokens, t.today.cost_usd),
+            ("本月", t.month.total_tokens, t.month.cost_usd),
+            ("全部", t.all_time.total_tokens, t.all_time.cost_usd),
+        ];
+        let dark = self.dark;
+        ui.columns(3, |cols| {
+            for (i, (col, (label, tokens, cost))) in cols.iter_mut().zip(cards).enumerate() {
+                let rect = col.max_rect();
+                if i == 0 {
+                    // Accent tick marks the "today" column without a box.
+                    col.painter().line_segment(
+                        [
+                            egui::pos2(rect.left() + 1.0, rect.top() + 4.0),
+                            egui::pos2(rect.left() + 1.0, rect.bottom() - 4.0),
+                        ],
+                        egui::Stroke::new(2.0, accent(dark)),
+                    );
+                } else {
+                    col.painter().line_segment(
+                        [egui::pos2(rect.left(), rect.top()), egui::pos2(rect.left(), rect.bottom())],
+                        egui::Stroke::new(1.0, hairline(dark)),
+                    );
+                }
+                col.vertical(|ui| {
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(label).weak());
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(fmt_tokens(tokens))
+                            .monospace()
+                            .size(24.0)
+                            .strong(),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        egui::RichText::new(format!("${cost:.2}"))
+                            .monospace()
+                            .color(accent(dark)),
+                    );
+                });
+            }
         });
     }
 
     fn hosts_table(&self, ui: &mut egui::Ui, agg: &Aggregate) {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let rows = host_rows(agg, self.period, now_ms);
+        let dark = self.dark;
         TableBuilder::new(ui)
-            .striped(true)
-            .column(Column::initial(180.0).at_least(120.0))
+            .vscroll(true)
+            .column(Column::initial(220.0).at_least(140.0))
+            .column(Column::initial(140.0).at_least(90.0))
+            .column(Column::initial(130.0).at_least(90.0))
             .column(Column::initial(110.0).at_least(80.0))
-            .column(Column::initial(100.0).at_least(80.0))
-            .column(Column::initial(90.0).at_least(70.0))
-            .header(22.0, |mut header| {
-                header.col(|ui| {
-                    ui.strong("主机");
-                });
-                header.col(|ui| {
-                    ui.strong("tokens");
-                });
-                header.col(|ui| {
-                    ui.strong("costUsd");
-                });
-                header.col(|ui| {
-                    ui.strong("更新于");
-                });
+            .header(24.0, |mut header| {
+                header.col(|ui| header_cell(ui, "主机"));
+                header.col(|ui| right_aligned(ui, "tokens"));
+                header.col(|ui| right_aligned(ui, "cost"));
+                header.col(|ui| header_cell(ui, "更新于"));
             })
             .body(|mut body| {
                 for row in &rows {
-                    body.row(20.0, |mut r| {
+                    body.row(22.0, |mut r| {
                         r.col(|ui| {
-                            if row.expired {
-                                ui.weak(&row.name);
-                            } else {
-                                ui.label(&row.name);
-                            }
+                            styled_cell(ui, dark, |ui| {
+                                if row.expired {
+                                    ui.weak(&row.name);
+                                } else {
+                                    ui.label(&row.name);
+                                }
+                            });
                         });
+                        r.col(|ui| styled_cell(ui, dark, |ui| right_aligned(ui, &row.tokens)));
+                        r.col(|ui| styled_cell(ui, dark, |ui| right_aligned(ui, &row.cost)));
                         r.col(|ui| {
-                            ui.label(&row.tokens);
-                        });
-                        r.col(|ui| {
-                            ui.label(&row.cost);
-                        });
-                        r.col(|ui| {
-                            ui.label(&row.age);
+                            styled_cell(ui, dark, |ui| {
+                                ui.label(egui::RichText::new(&row.age).weak());
+                            });
                         });
                     });
                 }
             });
     }
 
-    fn keys_table(&self, ui: &mut egui::Ui, agg: &Aggregate, with_cost: bool) {
+    fn keys_table(&self, ui: &mut egui::Ui, agg: &Aggregate, show_cost: bool) {
         let rows = if self.view == View::Clients {
             client_rows(agg, self.period)
         } else {
             model_rows(agg, self.period)
         };
         let title = if self.view == View::Clients { "客户端" } else { "模型" };
-        TableBuilder::new(ui)
-            .striped(true)
+        let dark = self.dark;
+        let mut builder = TableBuilder::new(ui)
+            .vscroll(true)
             .column(Column::initial(220.0).at_least(140.0))
-            .column(Column::initial(100.0).at_least(70.0))
-            .column(Column::initial(90.0).at_least(60.0))
-            .column(Column::initial(80.0).at_least(60.0))
-            .header(22.0, |mut header| {
-                header.col(|ui| {
-                    ui.strong(title);
-                });
-                header.col(|ui| {
-                    ui.strong("tokens");
-                });
-                if with_cost {
-                    header.col(|ui| {
-                        ui.strong("cost");
-                    });
+            .column(Column::initial(140.0).at_least(90.0));
+        if show_cost {
+            builder = builder.column(Column::initial(130.0).at_least(90.0));
+        }
+        builder = builder.column(Column::initial(90.0).at_least(60.0));
+        builder
+            .header(24.0, |mut header| {
+                header.col(|ui| header_cell(ui, title));
+                header.col(|ui| right_aligned(ui, "tokens"));
+                if show_cost {
+                    header.col(|ui| right_aligned(ui, "cost"));
                 }
-                header.col(|ui| {
-                    ui.strong("占比");
-                });
+                header.col(|ui| right_aligned(ui, "占比"));
             })
             .body(|mut body| {
                 for row in &rows {
-                    body.row(20.0, |mut r| {
-                        r.col(|ui| {
-                            ui.label(&row.key);
-                        });
-                        r.col(|ui| {
-                            ui.label(&row.tokens);
-                        });
-                        if let Some(cost) = &row.cost {
+                    body.row(22.0, |mut r| {
+                        r.col(|ui| styled_cell(ui, dark, |ui| { ui.label(&row.key); }));
+                        r.col(|ui| styled_cell(ui, dark, |ui| right_aligned(ui, &row.tokens)));
+                        if show_cost {
                             r.col(|ui| {
-                                ui.label(cost);
+                                styled_cell(ui, dark, |ui| {
+                                    right_aligned(ui, row.cost.as_deref().unwrap_or(""))
+                                });
                             });
                         }
-                        r.col(|ui| {
-                            ui.label(&row.share);
-                        });
+                        r.col(|ui| styled_cell(ui, dark, |ui| right_aligned(ui, &row.share)));
                     });
                 }
             });
     }
+}
+
+/// Muted column caption: headers stay quiet, the data speaks.
+fn header_cell(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).weak());
+}
+
+/// Draws one table cell in the quiet style: a hover wash when the pointer is
+/// anywhere over this row cell, and a bottom hairline. Adjacent cells paint
+/// matching segments at the same y, which joins into a full-width separator.
+/// The wash/line go down first so they sit behind the content.
+fn styled_cell<F>(ui: &mut egui::Ui, dark: bool, draw: F)
+where
+    F: FnOnce(&mut egui::Ui),
+{
+    let rect = ui.max_rect();
+    if ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(rect, 0.0, hover_wash(dark));
+    }
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left(), rect.bottom() - 0.5),
+            egui::pos2(rect.right(), rect.bottom() - 0.5),
+        ],
+        egui::Stroke::new(0.5, hairline(dark)),
+    );
+    draw(ui);
+}
+
+/// Right-aligns a short text (numbers) within a table cell, in a monospace
+/// face so columns of figures line up.
+fn right_aligned(ui: &mut egui::Ui, text: &str) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(egui::RichText::new(text).monospace());
+    });
 }
 
 /// One scan pass on a worker thread: scan, persist, read both dirs (local +
@@ -453,7 +582,7 @@ fn install_fonts(ctx: &egui::Context) {
 pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 640.0])
+            .with_inner_size([1024.0, 700.0])
             .with_min_inner_size([640.0, 400.0])
             .with_title("tokenmon"),
         ..Default::default()
@@ -463,7 +592,16 @@ pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
-            Ok(Box::new(GuiApp::new(cfg, interval_secs)))
+            let dark = cc
+                .storage
+                .and_then(|s| eframe::get_value(s, THEME_KEY))
+                .unwrap_or(true);
+            cc.egui_ctx.set_visuals(if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            Ok(Box::new(GuiApp::new(cfg, interval_secs, dark)))
         }),
     )
     .map_err(|err| format!("GUI 启动失败: {err}"))
@@ -520,7 +658,7 @@ mod tests {
             data_dir: std::env::temp_dir(),
             ..Default::default()
         };
-        GuiApp::new(cfg, 60)
+        GuiApp::new(cfg, 60, true)
     }
 
     #[test]
