@@ -6,18 +6,25 @@
  * over the Rust refresh_dashboard payload.
  *
  * Wire contract (serialized by src-tauri/src/lib.rs):
- *   { today|month|all_time: {tokens, cost, clients},
- *     status: string,
+ *   { today|month|all_time: {tokens, cost},
+ *     status: { level: "ok"|"warn"|"error", text,
+ *               mirror: { state: "ok"|"failed"|"off", message } },
  *     daily30: [{date:"YYYY-MM-DD", tokens, cost}],   // bars & line
- *     daily366: [...],                                 // heatmap & 3D
- *     devices: [{id, hostname, updated_at, expired, today_tokens, today_cost,
+ *     daily366: [...],                                 // heatmap
+ *     devices: [{hostname, updated_at, expired, today_tokens, today_cost,
  *                month_tokens, month_cost}],
- *     models: { today|month|all_time: [{model, tokens, cost}] } }
+ *     models:  { today|month|all_time: [{model, tokens, cost}] },
+ *     clients: { today|month|all_time: [{name, tokens}] } }
+ *   // clients carry no cost on purpose: the store only tracks client→tokens
+ *   // (pricing is per-model), same as the egui/TUI client views.
  */
 "use strict";
 
 const REFRESH_MS = 60_000;
-const fmt = new Intl.NumberFormat("en-US");
+const fmt = new Intl.NumberFormat(); // follow the system locale (was hard-coded "en-US")
+
+/* fixed 4 decimals everywhere (user decision 2026-08-28: exact amounts beat
+   pretty ones — the adaptive-magnitude experiment was reverted) */
 const fmtCost = (v) => "$" + v.toFixed(4);
 
 /* compact axis label: 1.2M / 890K / 123 — the raw full number overflows the
@@ -35,20 +42,23 @@ const $ = (id) => document.getElementById(id);
 
 let activeTab = "models";
 let chartKind = "bars";
-let modelScope = "today";
 let lastDashboard = null;
+
+const TABS = ["models", "clients", "charts", "hosts"];
 
 function switchTab(tab) {
   activeTab = tab;
-  $("tab-charts").classList.toggle("active", tab === "charts");
-  $("tab-models").classList.toggle("active", tab === "models");
-  $("tab-hosts").classList.toggle("active", tab === "hosts");
-  $("panel-charts").hidden = tab !== "charts";
-  $("panel-models").hidden = tab !== "models";
-  $("panel-hosts").hidden = tab !== "hosts";
-  if (tab === "models" && lastDashboard) renderModels();
-  if (tab === "charts" && lastDashboard) renderChart();
-  if (tab === "hosts" && lastDashboard) renderHosts(lastDashboard.devices);
+  TABS.forEach((t) => {
+    const btn = $("tab-" + t);
+    btn.classList.toggle("active", t === tab);
+    btn.setAttribute("aria-selected", t === tab ? "true" : "false");
+    $("panel-" + t).hidden = t !== tab;
+  });
+  if (!lastDashboard) return;
+  if (tab === "models") renderModels();
+  if (tab === "clients") renderClients();
+  if (tab === "charts") renderChart();
+  if (tab === "hosts") renderHosts(lastDashboard.devices);
 }
 
 /* frameless window controls (Tauri 2 window API, withGlobalTauri) */
@@ -77,22 +87,43 @@ const ACCENT_PAIRS = {
   "#8b5cf6": "#a78bfa", // 紫罗兰
 };
 
+/* WCAG relative luminance of a #rrggbb color — drives --accent-fg (P1-10) */
+function relLuminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/* Both theme attribute and accent vars live on <html> (not body): the inline
+   pre-paint script in index.html can only reach documentElement, and custom
+   properties that reference --accent (the heat band) resolve on the element
+   that declares them — everything must live on the same node. */
 function applyTheme() {
   const saved = localStorage.getItem(THEME_KEY);
   const dark = saved === null ? true : saved === "dark";
-  document.body.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("theme-btn").textContent = dark ? "☀" : "☾";
   if (lastDashboard && activeTab === "charts") renderChart(); // heat band is accent/theme driven
 }
 
 function applyAccent(hex) {
-  document.body.style.setProperty("--accent", hex);
-  document.body.style.setProperty(
+  const style = document.documentElement.style;
+  style.setProperty("--accent", hex);
+  style.setProperty(
     "--accent-strong",
     ACCENT_PAIRS[hex] || lighten(hex, 45)
   );
-  // derive a darker accent-deep for gradients
-  document.body.style.setProperty("--accent-deep", shade(hex, -35));
+  // derive a darker accent-deep for gradients / borders
+  style.setProperty("--accent-deep", shade(hex, -35));
+  // single source of truth for accent contrast: white when it clears 4.5:1,
+  // near-black otherwise (only apple blue keeps white)
+  style.setProperty(
+    "--accent-fg",
+    1.05 / (relLuminance(hex) + 0.05) >= 4.5 ? "#ffffff" : "#0b0d12"
+  );
   document.querySelectorAll(".swatch").forEach((s) => {
     s.classList.toggle("active", s.dataset.accent === hex);
   });
@@ -107,6 +138,7 @@ function refreshKpiSparks() {
   renderKpiSpark("today", lastDashboard.daily30.slice(-7));
   const thisMonth = monthKey(lastDashboard.daily366[lastDashboard.daily366.length - 1].date);
   renderKpiSpark("month", monthDays(lastDashboard.daily366, thisMonth));
+  renderKpiSpark("all", lastDashboard.daily30);
 }
 
 function lighten(hex, amt) {
@@ -127,7 +159,7 @@ function shade(hex, amt) {
 
 function initTheme() {
   $("theme-btn").addEventListener("click", () => {
-    const current = document.body.dataset.theme === "dark" ? "dark" : "light";
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     localStorage.setItem(THEME_KEY, current === "dark" ? "light" : "dark");
     applyTheme();
   });
@@ -153,8 +185,9 @@ function switchKind(kind) {
   if (lastDashboard) renderChart();
 }
 
-$("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-models").addEventListener("click", () => switchTab("models"));
+$("tab-clients").addEventListener("click", () => switchTab("clients"));
+$("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-hosts").addEventListener("click", () => switchTab("hosts"));
 bindWindowControls();
 initTheme();
@@ -162,39 +195,58 @@ observeChartResize();
 document.querySelectorAll("#chart-kinds .kind").forEach((btn) => {
   btn.addEventListener("click", () => switchKind(btn.dataset.kind));
 });
-document.querySelectorAll(".scope").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    modelScope = btn.dataset.scope;
-    document.querySelectorAll(".scope").forEach((b) => b.classList.toggle("active", b === btn));
-    if (lastDashboard) renderModels();
+
+/* Each panel owns an independent 今日/本月/全部 group; the picked scope lives
+   in the returned state so the two tables don't fight over one variable. */
+function bindScopeGroup(panelId, onChange) {
+  const state = { scope: "today" };
+  const buttons = document.querySelectorAll("#" + panelId + " .scope");
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.scope = btn.dataset.scope;
+      buttons.forEach((b) => b.classList.toggle("active", b === btn));
+      if (lastDashboard) onChange();
+    });
   });
-});
+  return state;
+}
+const modelScope = bindScopeGroup("panel-models", renderModels);
+const clientScope = bindScopeGroup("panel-clients", renderClients);
 
 /* ---------- kpi (rolling counters, token-monitor style) ---------- */
 
 const kpiEls = {
-  today: { el: $("today-tokens"), last: null },
-  month: { el: $("month-tokens"), last: null },
-  all: { el: $("all-tokens"), last: null },
+  today: { el: $("today-tokens"), last: null, probe: "" },
+  month: { el: $("month-tokens"), last: null, probe: "" },
+  all: { el: $("all-tokens"), last: null, probe: "" },
 };
 
 function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
 
-/* The card is ~110px wide; a 10+ digit full-format number (1,000,000,000+)
-   would clip under the 19px size. Step the font size down by digit count so
-   the whole number always fits (P0: data must never be silently cut). */
-function kpiFontSize(tokens) {
-  const digits = fmt.format(tokens).length; // includes thousands separators
-  if (digits >= 15) return "11px";
-  if (digits >= 13) return "13px";
-  if (digits >= 11) return "15px";
-  return "19px";
+/* All three cards share ONE number size (user feedback 2026-08-29: mixed
+   sizes across the cards looked broken). Measured, not guessed from char
+   counts: start at 19px, step down until the longest of the previous/next
+   formatted values fits inside its card. Full digits always, never compact. */
+function applyKpiFontSize() {
+  for (let size = 19; size >= 11; size -= 2) {
+    let fits = true;
+    for (const key of ["today", "month", "all"]) {
+      const entry = kpiEls[key];
+      const box = entry.el.parentElement; // .kpi-value (overflow: hidden)
+      const prevText = entry.el.textContent;
+      entry.el.textContent = entry.probe;
+      box.style.fontSize = size + "px";
+      if (box.scrollWidth > box.clientWidth) fits = false;
+      entry.el.textContent = prevText;
+      if (!fits) break;
+    }
+    if (fits) return;
+  }
 }
 
 function animateNumber(entry, next) {
   const from = entry.last == null ? next : entry.last;
   entry.last = next;
-  entry.el.style.fontSize = kpiFontSize(next);
   const start = performance.now();
   const dur = 700;
   function frame(now) {
@@ -206,19 +258,36 @@ function animateNumber(entry, next) {
   requestAnimationFrame(frame);
 }
 
-function setKpi(prefix, k) {
-  animateNumber(kpiEls[prefix], k.tokens);
-  $(prefix + "-cost").textContent = fmtCost(k.cost);
+function setKpis(today, month, all) {
+  const values = { today, month, all };
+  for (const key of ["today", "month", "all"]) {
+    const entry = kpiEls[key];
+    const nextText = fmt.format(values[key].tokens);
+    const prevText = entry.last == null ? nextText : fmt.format(entry.last);
+    entry.probe = nextText.length >= prevText.length ? nextText : prevText;
+  }
+  applyKpiFontSize();
+  animateNumber(kpiEls.today, today.tokens);
+  animateNumber(kpiEls.month, month.tokens);
+  animateNumber(kpiEls.all, all.tokens);
+  $("today-cost").textContent = fmtCost(today.cost);
+  $("month-cost").textContent = fmtCost(month.cost);
+  $("all-cost").textContent = fmtCost(all.cost);
 }
 
+/* resizes change the card width — re-fit (cheap: 3 boxes, ≤5 steps) */
+window.addEventListener("resize", applyKpiFontSize);
+
 /* Sparkline in the KPI card corner — `days` is already the exact window to
-   draw: today card = last 7 entries of daily30; month card = this calendar
-   month's entries from daily366. Every card shows a different, real series. */
+   draw: today card = last 7 entries of daily30, month card = this calendar
+   month's entries from daily366, all card = the full 30-day window. Every
+   card shows a different, real series. */
 function renderKpiSpark(prefix, days) {
   const el = $("spark-" + prefix);
-  if (!el || !days || days.length < 2) return;
+  if (!el) return;
+  el.innerHTML = ""; // clear before the guard: a stale last-month curve must
+  if (!days || days.length < 2) return; // never survive into the new month (P1-13)
   const svgNS = "http://www.w3.org/2000/svg";
-  el.innerHTML = "";
   const W = 56, H = 22;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
   const pts = days
@@ -287,33 +356,45 @@ function monthDays(days, key) {
 
 function renderDashboard(d) {
   lastDashboard = d;
-  setKpi("today", d.today);
-  setKpi("month", d.month);
-  setKpi("all", d.all_time);
-  // real, per-card series: today = last 7 days, month = this calendar month
+  setKpis(d.today, d.month, d.all_time);
   renderKpiSpark("today", d.daily30.slice(-7));
   const thisMonth = monthKey(d.daily366[d.daily366.length - 1].date);
   renderKpiSpark("month", monthDays(d.daily366, thisMonth));
+  renderKpiSpark("all", d.daily30);
   renderTodayDelta("today", d.daily366);
   renderMonthDelta("month", d.daily366);
   renderStatus(d.status);
   renderChart();
   if (activeTab === "hosts") renderHosts(d.devices);
   if (activeTab === "models") renderModels();
+  if (activeTab === "clients") renderClients();
 }
 
-function renderStatus(text) {
+/* status: structured DTO — level drives the color, the mirror chip is an
+   independent dimension. No keyword grepping out of the sentence (P1-9). */
+function renderStatus(status) {
   const el = $("status-text");
-  el.textContent = text;
-  el.classList.toggle("error", text.includes("失败") || text.includes("错误"));
-  el.classList.toggle("ok", text.includes("已更新"));
+  el.textContent = status.text;
+  el.classList.toggle("error", status.level === "error");
+  el.classList.toggle("ok", status.level === "ok");
+  const chip = $("mirror-chip");
+  if (status.mirror.state === "failed") {
+    chip.hidden = false;
+    chip.title = status.mirror.message || "";
+  } else {
+    chip.hidden = true; // ok stays quiet, off means "not my business"
+  }
 }
 
 function renderHosts(devices) {
   const box = $("hosts");
   box.innerHTML = "";
   if (!devices.length) {
-    box.innerHTML = '<span class="status-text" style="color:var(--muted)">暂无主机数据</span>';
+    const span = document.createElement("span");
+    span.className = "status-text";
+    span.style.color = "var(--muted)";
+    span.textContent = "暂无主机数据";
+    box.append(span);
     return;
   }
   for (const d of devices) {
@@ -357,18 +438,19 @@ function hostNum(label, tokens, cost) {
   return cell;
 }
 
-/* ---------- model detail table ---------- */
+/* ---------- key tables: models (with cost) & clients (no cost) ---------- */
 
-function renderModels() {
-  if (!lastDashboard) return;
-  const rows = lastDashboard.models[modelScope] || [];
-  const tbody = $("model-rows");
+/* Shared renderer for the by-model and by-client tables. The share bar and
+   percentage live in one stacked column so the name column keeps ~99px of
+   text width at 460px (P1-11). */
+function renderKeyTable(tbodyId, rows, withCost, emptyText) {
+  const tbody = $(tbodyId);
   tbody.innerHTML = "";
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 5;
-    td.textContent = "暂无模型数据";
+    td.colSpan = withCost ? 4 : 3;
+    td.textContent = emptyText;
     td.style.color = "var(--muted)";
     tr.append(td);
     tbody.append(tr);
@@ -378,27 +460,49 @@ function renderModels() {
   const totalTokens = rows.reduce((s, r) => s + r.tokens, 0);
   for (const r of rows) {
     const tr = document.createElement("tr");
-    const tdModel = document.createElement("td");
-    tdModel.className = "model-cell";
-    tdModel.textContent = r.model;
+
+    const tdName = document.createElement("td");
+    tdName.className = "model-cell";
+    tdName.textContent = r.name;
+
     const tdTokens = document.createElement("td");
     tdTokens.className = "num";
     tdTokens.textContent = fmt.format(r.tokens);
-    const tdCost = document.createElement("td");
-    tdCost.className = "num";
-    tdCost.textContent = fmtCost(r.cost);
-    const tdBar = document.createElement("td");
-    tdBar.className = "model-bar-cell";
-    const share = document.createElement("div");
-    share.className = "model-bar";
-    share.style.width = Math.max(2, (r.tokens / peak) * 100) + "%";
-    tdBar.append(share);
-    const tdPct = document.createElement("td");
-    tdPct.className = "num model-pct";
-    tdPct.textContent = (totalTokens ? (r.tokens / totalTokens) * 100 : 0).toFixed(1) + "%";
-    tr.append(tdModel, tdTokens, tdCost, tdBar, tdPct);
+
+    tr.append(tdName, tdTokens);
+
+    if (withCost) {
+      const tdCost = document.createElement("td");
+      tdCost.className = "num";
+      tdCost.textContent = fmtCost(r.cost);
+      tr.append(tdCost);
+    }
+
+    const tdShare = document.createElement("td");
+    const bar = document.createElement("div");
+    bar.className = "model-bar";
+    bar.style.width = Math.max(2, (r.tokens / peak) * 100) + "%";
+    const pct = document.createElement("span");
+    pct.className = "model-pct";
+    pct.textContent = (totalTokens ? (r.tokens / totalTokens) * 100 : 0).toFixed(1) + "%";
+    tdShare.append(bar, pct);
+    tr.append(tdShare);
+
     tbody.append(tr);
   }
+}
+
+function renderModels() {
+  if (!lastDashboard) return;
+  // ModelView keys the name as `model`; the shared table reads `name`
+  const rows = (lastDashboard.models[modelScope.scope] || [])
+    .map((r) => ({ name: r.model, tokens: r.tokens, cost: r.cost }));
+  renderKeyTable("model-rows", rows, true, "暂无模型数据");
+}
+
+function renderClients() {
+  if (!lastDashboard) return;
+  renderKeyTable("client-rows", lastDashboard.clients[clientScope.scope] || [], false, "暂无客户端数据");
 }
 
 /* ---------- svg helpers ---------- */
@@ -413,15 +517,28 @@ function svgEl(tag, attrs) {
 
 let tooltipTimer = null;
 
-function showTooltip(x, y, html) {
-  // cancel any pending hide so hovered rects keep the tip visible
+/* DOM-built (never innerHTML — tooltip content may someday carry model or
+   host names from third-party client logs, and Tauri turns XSS into native
+   API access, P1-14). Offset lives ONLY here: clamp the final coordinates,
+   no CSS transform re-shifting them (P0-2). */
+function showTooltip(x, y, d) {
   clearTimeout(tooltipTimer);
   const tip = $("tooltip");
-  tip.innerHTML = html;
+  const date = document.createElement("div");
+  date.className = "tt-date";
+  date.textContent = d.date;
+  const tokens = document.createElement("div");
+  tokens.className = "tt-val";
+  tokens.textContent = fmt.format(d.tokens) + " tokens";
+  const cost = document.createElement("div");
+  cost.className = "tt-val";
+  cost.textContent = fmtCost(d.cost);
+  tip.replaceChildren(date, tokens, cost);
   tip.hidden = false;
   const w = tip.offsetWidth, h = tip.offsetHeight;
-  tip.style.left = Math.min(x + 14, window.innerWidth - w - 10) + "px";
-  tip.style.top = Math.max(10, Math.min(y - h / 2, window.innerHeight - h - 10)) + "px";
+  const PAD = 8, GAP = 14;
+  tip.style.left = Math.max(PAD, Math.min(x + GAP, window.innerWidth - w - PAD)) + "px";
+  tip.style.top = Math.max(PAD, Math.min(y - h / 2, window.innerHeight - h - PAD)) + "px";
 }
 
 function hideTooltip(after = 80) {
@@ -442,26 +559,33 @@ function renderChart() {
   const label = $("chart-window-label");
   switch (chartKind) {
     case "bars":
-      label.textContent = "近 30 天";
+      label.textContent = "近 30 天（tokens）";
       renderBars(lastDashboard.daily30, box, W); break;
     case "line":
-      label.textContent = "近 30 天";
+      label.textContent = "近 30 天（tokens）";
       renderLine(lastDashboard.daily30, box, W); break;
     case "heat":
-      label.textContent = "近一年";
+      label.textContent = "近一年（tokens）";
       setAvgLabel(0); // no mean line on the heatmap — clear the title number
       renderHeatmap(lastDashboard.daily366, box, W); break;
   }
+  lastChartW = W; // RO guard baseline (P1-15)
 }
 
 // Redraw on window resize: the viewBox is bound to the container width, so a
 // stretch must re-layout rather than let preserveAspectRatio squash it.
+// Without a width guard, renderChart's clear+rebuild would re-trigger the
+// observer the moment content height stops being pinned by min-height — an
+// infinite redraw loop waiting to happen (P1-15).
 let chartResizeRaf = null;
+let lastChartW = 0;
 function observeChartResize() {
   const box = $("chart-view");
   if (!box || !window.ResizeObserver) return;
-  new ResizeObserver(() => {
-    if (chartResizeRaf || !lastDashboard || activeTab !== "charts") return;
+  new ResizeObserver((entries) => {
+    const w = Math.round(entries[0].contentRect.width);
+    if (w === lastChartW || chartResizeRaf || !lastDashboard || activeTab !== "charts") return;
+    lastChartW = w;
     chartResizeRaf = requestAnimationFrame(() => {
       chartResizeRaf = null;
       renderChart();
@@ -537,10 +661,7 @@ function renderBars(days, box, W) {
     const i = Math.floor((vx - padL) / slot);
     const d = days[i];
     if (d && i >= 0 && i < n) {
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
+      showTooltip(e.clientX, e.clientY, d);
     } else {
       hideTooltip(150);
     }
@@ -615,10 +736,7 @@ function renderLine(days, box, W) {
     const i = Math.round((vx - padL) / step);
     const d = days[i];
     if (d && i >= 0 && i < n) {
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
+      showTooltip(e.clientX, e.clientY, d);
     } else {
       hideTooltip(150);
     }
@@ -642,8 +760,14 @@ function heatLevel(tokens, peak) {
 }
 
 function renderHeatmap(days, box, W) {
-  const padL = 6, padR = 6, padB = 16;
-  const cols = Math.ceil(days.length / 7);
+  const padL = 20, padR = 6, padB = 16; // padL leaves room for the weekday labels
+  // Monday-first alignment (P1-7): without the lead offset every column
+  // starts on the window's first weekday, so no row can be labeled and month
+  // marks drift by up to a column. The trailing partial column becomes
+  // "this week in progress" — GitHub's convention, not a defect.
+  const startDow = new Date(days[0].date + "T00:00:00").getDay(); // 0=周日
+  const lead = (startDow + 6) % 7; // days from Monday to the window start
+  const cols = Math.ceil((lead + days.length) / 7);
   // Cell size must fit the real container width: the previous Math.max(6,..)
   // floor made a 53-column grid 74px wider than the viewBox and the rightmost
   // ~8 weeks were clipped. Tighten the gap on narrow windows and re-check the
@@ -656,9 +780,20 @@ function renderHeatmap(days, box, W) {
 
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
   const g = svgEl("g", {});
+
+  const WEEKDAY_LABELS = ["一", "三", "五"];
+  for (let r = 0; r < WEEKDAY_LABELS.length; r++) {
+    const lab = svgEl("text", {
+      x: padL - 6, y: r * 2 * (CELL + GAP) + CELL / 2 + 3,
+      "text-anchor": "end", fill: "var(--muted)", "font-size": 8,
+    });
+    lab.textContent = WEEKDAY_LABELS[r];
+    g.append(lab);
+  }
+
   days.forEach((d, i) => {
     if (!d) return;
-    const col = Math.floor(i / 7), row = i % 7;
+    const col = Math.floor((i + lead) / 7), row = (i + lead) % 7;
     const x = padL + col * (CELL + GAP), y = row * (CELL + GAP);
     const rect = svgEl("rect", {
       x, y, width: CELL, height: CELL, rx: Math.min(2.5, CELL * 0.18), class: "heat-cell",
@@ -674,7 +809,7 @@ function renderHeatmap(days, box, W) {
     if (!months.has(m)) months.set(m, i);
   });
   for (const [m, i] of months) {
-    const col = Math.floor(i / 7);
+    const col = Math.floor((i + lead) / 7);
     const lab = svgEl("text", { x: padL + col * (CELL + GAP), y: H - 3, fill: "var(--muted)", "font-size": 9 });
     lab.textContent = m.slice(5) + "月";
     g.append(lab);
@@ -685,20 +820,19 @@ function renderHeatmap(days, box, W) {
 
   // Container-level hit testing: hover any cell (or the gaps around it)
   // keeps the tooltip visible; it only hides when the pointer leaves the
-  // chart. Per-cell enter/leave flickered on the gaps.
+  // chart. Per-cell enter/leave flickered on the gaps. Inverse of the lead
+  // layout: i = col*7 + row - lead, else the hovered date shifts by `lead`.
   svg.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect();
     const vx = ((e.clientX - r.left) / r.width) * W;
     const vy = ((e.clientY - r.top) / r.height) * H;
     const col = Math.floor((vx - padL) / (CELL + GAP));
     const row = Math.floor(vy / (CELL + GAP));
-    const i = col * 7 + row;
-    const d = days[i];
-    if (d && row >= 0 && row < 7 && col >= 0 && col < cols) {
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
+    const i = col * 7 + row - lead;
+    const d = (row >= 0 && row < 7 && col >= 0 && col < cols && i >= 0 && i < days.length)
+      ? days[i] : null;
+    if (d) {
+      showTooltip(e.clientX, e.clientY, d);
     } else {
       hideTooltip(150);
     }
@@ -707,50 +841,94 @@ function renderHeatmap(days, box, W) {
 
   const legend = document.createElement("div");
   legend.className = "legend";
-  legend.innerHTML = "<span>少</span>";
+  const less = document.createElement("span");
+  less.textContent = "少";
+  legend.append(less);
   for (let l = 0; l < HEAT_LEVELS.length; l++) {
     const sw = document.createElement("span");
     sw.className = "legend-swatch";
     sw.style.background = HEAT_LEVELS[l];
     legend.append(sw);
   }
-  legend.innerHTML += "<span>多</span>";
+  const more = document.createElement("span");
+  more.textContent = "多";
+  legend.append(more);
   box.append(legend);
 }
 
-/* ---------- polling ---------- */
+/* ---------- polling: ONE scheduler owns nextAt (P1-6) ---------- */
 
-let nextAt = 0;
+/* Two clocks used to race: setInterval fired on its own beat while nextAt
+   was reset by every refresh, so the countdown promised a time the interval
+   ignored (refresh arrived 31s early) and nothing prevented overlapping
+   scans — which run seconds each and write devices/*.json twice. Now a
+   single recursive setTimeout schedules, `nextAt` is written only by
+   scheduleNext, inFlight guards re-entry, and hidden windows stop polling. */
+let autoTimer = null;
+let inFlight = false;
+let nextAt = null; // null = scheduler not armed (hidden window / boot)
+
 function tickCountdown() {
   const el = $("next-scan");
+  if (nextAt == null) { el.textContent = "已暂停"; return; }
   const left = Math.max(0, Math.ceil((nextAt - Date.now()) / 1000));
   el.textContent = left ? left + "s 后刷新" : "刷新中…";
 }
+
+/* P0-5: a scan takes 10-30s of silent work — the button must say so. */
+function setScanning(on) {
+  const btn = $("scan-btn");
+  btn.disabled = on;
+  btn.textContent = on ? "扫描中…" : "立即扫描";
+}
+
+async function refresh() {
+  if (!window.__TAURI__) return;
+  if (inFlight) return;
+  inFlight = true;
+  setScanning(true);
+  try {
+    renderDashboard(await window.__TAURI__.core.invoke("refresh_dashboard"));
+  } catch (err) {
+    $("status-text").textContent = "刷新失败: " + String(err);
+    $("status-text").classList.add("error");
+  } finally {
+    inFlight = false;
+    setScanning(false);
+  }
+}
+
+function scheduleNext() { // the only writer of nextAt
+  clearTimeout(autoTimer);
+  nextAt = Date.now() + REFRESH_MS;
+  autoTimer = setTimeout(async () => { await refresh(); scheduleNext(); }, REFRESH_MS);
+}
+
+/* Manual scans re-arm through scheduleNext (never writing nextAt directly):
+   the countdown restarts from scan completion, single-writer preserved. */
+$("scan-btn").addEventListener("click", async () => {
+  await refresh();
+  scheduleNext();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearTimeout(autoTimer);
+    autoTimer = null;
+    nextAt = null; // cleared with the timer, or the countdown sticks at 0
+  } else if (!autoTimer) {
+    refresh().then(scheduleNext); // back to the front: catch up immediately
+  }
+});
+
 if (!window.__TAURI__) {
   $("status-text").textContent = "未检测到 Tauri 运行时（请用 tokenmon-tauri.exe 打开）";
   $("status-text").classList.add("error");
 }
 
-async function refresh() {
-  if (!window.__TAURI__) return;
-  const btn = $("scan-btn");
-  btn.disabled = true;
-  nextAt = Date.now() + REFRESH_MS;
-  try {
-    const data = await window.__TAURI__.core.invoke("refresh_dashboard");
-    renderDashboard(data);
-  } catch (err) {
-    $("status-text").textContent = "刷新失败: " + String(err);
-    $("status-text").classList.add("error");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-$("scan-btn").addEventListener("click", refresh);
-
 if (window.__TAURI__) {
-  refresh(); // first scan on launch
-  setInterval(() => { refresh(); }, REFRESH_MS);
-  setInterval(tickCountdown, 1000);
+  setInterval(tickCountdown, 1000); // 1s heartbeat; nextAt == null → 「已暂停」
+  refresh();
+  scheduleNext(); // arm the 60s beat; while the first scan runs the countdown
+  // hits 0 and shows「刷新中…」, which doubles as its progress signal
 }

@@ -23,3 +23,10 @@ members = ["src-tauri"]
 
 [profile.dev]
 # keep default debug profile
+
+# 正式版瘦身（2026-08-29，必须写在 workspace 根）：LTO + 去符号 + panic abort
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

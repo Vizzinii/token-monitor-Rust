@@ -266,8 +266,9 @@ document.addEventListener("visibilitychange", () => {
 
 ```js
 if (window.__TAURI__) {
-  setInterval(tickCountdown, 1000);   // 倒计时仍是 1s 心跳，nextAt == null 时显示「已暂停」
-  refresh().then(scheduleNext);       // 首扫 → 完成后起 60s 节拍
+  setInterval(tickCountdown, 1000);   // 倒计时 1s 心跳，nextAt == null 时显示「已暂停」
+  refresh();
+  scheduleNext();                     // 首扫即起 60s 节拍：扫描中倒计时归零恰好显示「刷新中…」
 }
 ```
 
@@ -324,6 +325,8 @@ const d = (row >= 0 && row < 7 && col >= 0 && col < cols) ? days[i] : null;
 ---
 
 ### P1-8 KPI 主数字缩到 11px
+
+> **用户决定（2026-08-28/29，两轮）：本条按用户方案落地，不采用紧凑记数。** 保留完整数字；卡片加高为上下两区（上区 = 标签 + 大数字，固定比例；下区 = 金额 + 趋势图）；三张卡共享**同一个**字号——从 19px 起按最长数字实测回缩，不再各卡各缩导致数字大小不一。
 
 `kpiFontSize()` 按**格式化后字符串长度**分三档降到 11px。两个问题：
 
@@ -574,7 +577,7 @@ new ResizeObserver((entries) => {
 - **缺 `color-scheme`**：`:root { color-scheme: dark }` / `[data-theme=light] { color-scheme: light }`，否则 UA 控件与滚动条在暗色主题下仍是亮色样式。
 - **无障碍**：无 `:focus-visible` 样式（依赖 UA 默认 outline）、tab 无 `role="tab"` / `aria-selected`、图标按钮只有 `title` 没有 `aria-label`。
 - **第三张 KPI 卡不对称**：「全部」没有 sparkline 也没有 delta，脚部只有成本，跟前两张视觉重量不一致。
-- **成本格式**：`fmtCost` 固定 4 位小数 → 小额 `$0.0000`、大额 `$12345.6789`（11 字符塞进窄卡片）。按量级自适应（<0.01 用 6 位 / <1 用 4 位 / ≥1 用 2 位），并考虑币种可配。
+- **成本格式**：`fmtCost` 固定 4 位小数 → 小额 `$0.0000`、大额 `$12345.6789`（11 字符塞进窄卡片）。按量级自适应（<0.01 用 6 位 / <1 用 4 位 / ≥1 用 2 位），并考虑币种可配。（**用户决定 2026-08-28：保留固定 4 位，自适应实验已回退**；币种可配仍待定。）
 - **`Intl.NumberFormat("en-US")` 硬编码**：改 `undefined` 跟随系统 locale。
 - **窗口状态不记忆**：缺 `tauri-plugin-window-state`，每次开都是 460×640。
 - **配置在 UI 里不可见**：数据目录 / 镜像目录 / 定价文件路径全是环境变量驱动。多机部署排障时最需要的就是这三个路径——建议加「关于/诊断」面板，配合 P1-9 的结构化状态一起展示。

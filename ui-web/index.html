@@ -9,6 +9,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tokenmon</title>
+  <script>
+    // Paint the saved theme before first render — no dark flash for light
+    // users (P2). Runs on <html> because body does not exist yet; app.js
+    // keeps the attribute there for the same reason.
+    try {
+      var s = localStorage.getItem("tokenmon.theme");
+      document.documentElement.dataset.theme = s === "light" ? "light" : "dark";
+    } catch (e) { document.documentElement.dataset.theme = "dark"; }
+  </script>
   <link rel="stylesheet" href="tokens.css">
 </head>
 <body>
@@ -22,12 +31,12 @@
     </div>
     <div class="topbar-right">
       <button id="scan-btn" class="btn">立即扫描</button>
-      <button id="theme-btn" class="icon-btn" title="切换深浅主题">◐</button>
-      <button id="palette-btn" class="icon-btn" title="主题色" style="font-size:14px">🎨</button>
+      <button id="theme-btn" class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题">◐</button>
+      <button id="palette-btn" class="icon-btn" title="主题色" aria-label="主题色" style="font-size:14px">🎨</button>
       <div class="win-controls">
-        <button id="win-min" class="win-btn" title="最小化">─</button>
-        <button id="win-max" class="win-btn" title="最大化">□</button>
-        <button id="win-close" class="win-btn win-close" title="关闭">✕</button>
+        <button id="win-min" class="win-btn" title="最小化" aria-label="最小化">─</button>
+        <button id="win-max" class="win-btn" title="最大化" aria-label="最大化">□</button>
+        <button id="win-close" class="win-btn win-close" title="关闭" aria-label="关闭">✕</button>
       </div>
     </div>
   </header>
@@ -62,22 +71,25 @@
       <div class="kpi-value mono"><span id="all-tokens">–</span></div>
       <div class="kpi-foot">
         <div class="kpi-sub"><span id="all-cost">–</span></div>
+        <div class="kpi-spark"><svg id="spark-all" preserveAspectRatio="none"></svg></div>
       </div>
     </div>
   </section>
 
   <section class="status glass">
-    <span id="status-text" class="status-text">启动首扫中…</span>
+    <span id="status-text" class="status-text" role="status">启动首扫中…</span>
+    <span id="mirror-chip" class="mirror-chip" hidden>镜像失败</span>
     <span id="next-scan" class="status-next mono"></span>
   </section>
 
-  <nav class="tabs">
-    <button id="tab-models" class="tab active">模型明细</button>
-    <button id="tab-charts" class="tab">图表</button>
-    <button id="tab-hosts" class="tab">主机</button>
+  <nav class="tabs" role="tablist">
+    <button id="tab-models" class="tab active" role="tab" aria-selected="true">模型明细</button>
+    <button id="tab-clients" class="tab" role="tab" aria-selected="false">客户端</button>
+    <button id="tab-charts" class="tab" role="tab" aria-selected="false">图表</button>
+    <button id="tab-hosts" class="tab" role="tab" aria-selected="false">主机</button>
   </nav>
 
-  <section id="panel-models" class="models glass">
+  <section id="panel-models" class="models glass" role="tabpanel">
     <div class="models-head">
       <h2 class="chart-title">模型明细</h2>
       <div class="scope-group">
@@ -88,13 +100,30 @@
     </div>
     <table class="model-table">
       <thead>
-        <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th>占比</th><th class="num">占比%</th></tr>
+        <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th class="share-col">占比</th></tr>
       </thead>
       <tbody id="model-rows"></tbody>
     </table>
   </section>
 
-  <section id="panel-charts" class="charts glass" hidden>
+  <section id="panel-clients" class="models glass" role="tabpanel" hidden>
+    <div class="models-head">
+      <h2 class="chart-title">客户端</h2>
+      <div class="scope-group">
+        <button class="scope active" data-scope="today">今日</button>
+        <button class="scope" data-scope="month">本月</button>
+        <button class="scope" data-scope="all_time">全部</button>
+      </div>
+    </div>
+    <table class="model-table">
+      <thead>
+        <tr><th>客户端</th><th class="num">Tokens</th><th class="share-col">占比</th></tr>
+      </thead>
+      <tbody id="client-rows"></tbody>
+    </table>
+  </section>
+
+  <section id="panel-charts" class="charts glass" role="tabpanel" hidden>
     <div class="chart-toolbar">
       <h2 class="chart-title">趋势 · <span id="chart-window-label">近 30 天</span><span id="chart-avg-label" class="chart-avg"></span></h2>
       <div class="chart-kinds" id="chart-kinds">
@@ -106,7 +135,7 @@
     <div id="chart-view" class="chart-canvas"></div>
   </section>
 
-  <section id="panel-hosts" class="devices glass" hidden>
+  <section id="panel-hosts" class="devices glass" role="tabpanel" hidden>
     <h2 class="chart-title">主机</h2>
     <div id="hosts" class="hosts"></div>
   </section>
@@ -115,12 +144,12 @@
   <div id="palette" class="palette glass" hidden>
     <div class="palette-label">主题色</div>
     <div class="palette-swatches">
-      <button class="swatch" data-accent="#5b9dff" style="--swatch:#5b9dff" title="星辉蓝"></button>
-      <button class="swatch" data-accent="#0071e3" style="--swatch:#0071e3" title="苹果蓝"></button>
-      <button class="swatch" data-accent="#10b981" style="--swatch:#10b981" title="翡翠绿"></button>
-      <button class="swatch" data-accent="#f59e0b" style="--swatch:#f59e0b" title="琥珀橙"></button>
-      <button class="swatch" data-accent="#ec4899" style="--swatch:#ec4899" title="蔷薇粉"></button>
-      <button class="swatch" data-accent="#8b5cf6" style="--swatch:#8b5cf6" title="紫罗兰"></button>
+      <button class="swatch" data-accent="#5b9dff" style="--swatch:#5b9dff" title="星辉蓝" aria-label="星辉蓝"></button>
+      <button class="swatch" data-accent="#0071e3" style="--swatch:#0071e3" title="苹果蓝" aria-label="苹果蓝"></button>
+      <button class="swatch" data-accent="#10b981" style="--swatch:#10b981" title="翡翠绿" aria-label="翡翠绿"></button>
+      <button class="swatch" data-accent="#f59e0b" style="--swatch:#f59e0b" title="琥珀橙" aria-label="琥珀橙"></button>
+      <button class="swatch" data-accent="#ec4899" style="--swatch:#ec4899" title="蔷薇粉" aria-label="蔷薇粉"></button>
+      <button class="swatch" data-accent="#8b5cf6" style="--swatch:#8b5cf6" title="紫罗兰" aria-label="紫罗兰"></button>
     </div>
   </div>
 
