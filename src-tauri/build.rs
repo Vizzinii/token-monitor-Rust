@@ -11,6 +11,21 @@ fn main() {
     let dst_icon = out_dir.join("icon.ico");
     std::fs::copy(&src_icon, &dst_icon).expect("copy icons/icon.ico into OUT_DIR");
 
+    // GNU toolchain: rustc emits `-lshlwapi` (windows crates), whose import
+    // lib lives in w64devkit's lib/ dir. The linker only resolves it when
+    // that dir is on the search path explicitly (test binaries miss it).
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+        for dir in std::env::split_paths(&std::env::var("PATH").unwrap_or_default()) {
+            if dir.join("gcc.exe").exists() && dir.ends_with("bin") {
+                let libdir = dir.parent().unwrap().join("lib");
+                if libdir.join("libshlwapi.a").exists() {
+                    println!("cargo:rustc-link-search=native={}", libdir.display());
+                    break;
+                }
+            }
+        }
+    }
+
     let windows = tauri_build::WindowsAttributes::new().window_icon_path(&dst_icon);
     let attributes = tauri_build::Attributes::new().windows_attributes(windows);
     tauri_build::try_build(attributes).expect("failed to run tauri-build");

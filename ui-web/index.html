@@ -47,7 +47,12 @@
       <span id="next-scan" class="status-next mono"></span>
     </section>
 
-    <section class="charts glass">
+    <nav class="tabs">
+      <button id="tab-charts" class="tab active">图表</button>
+      <button id="tab-models" class="tab">模型明细</button>
+    </nav>
+
+    <section id="panel-charts" class="charts glass">
       <div class="chart-block">
         <h2 class="chart-title">近 30 天 · tokens</h2>
         <div id="bars" class="chart-canvas"></div>
@@ -56,6 +61,23 @@
         <h2 class="chart-title">近一年 · 热力</h2>
         <div id="heatmap" class="chart-canvas"></div>
       </div>
+    </section>
+
+    <section id="panel-models" class="models glass" hidden>
+      <div class="models-head">
+        <h2 class="chart-title">模型明细 · tokens / 成本</h2>
+        <div class="scope-group">
+          <button class="scope active" data-scope="today">今日</button>
+          <button class="scope" data-scope="month">本月</button>
+          <button class="scope" data-scope="all_time">全部</button>
+        </div>
+      </div>
+      <table class="model-table">
+        <thead>
+          <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th class="num">占比</th></tr>
+        </thead>
+        <tbody id="model-rows"></tbody>
+      </table>
     </section>
 
     <section class="devices glass">

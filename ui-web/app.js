@@ -18,6 +18,30 @@ const fmt = new Intl.NumberFormat("en-US");
 
 const $ = (id) => document.getElementById(id);
 
+/* ---------- tab switching ---------- */
+
+let activeTab = "charts";
+let modelScope = "today";
+
+function switchTab(tab) {
+  activeTab = tab;
+  $("tab-charts").classList.toggle("active", tab === "charts");
+  $("tab-models").classList.toggle("active", tab === "models");
+  $("panel-charts").hidden = tab !== "charts";
+  $("panel-models").hidden = tab !== "models";
+  if (tab === "models" && lastDashboard) renderModels();
+}
+
+$("tab-charts").addEventListener("click", () => switchTab("charts"));
+$("tab-models").addEventListener("click", () => switchTab("models"));
+document.querySelectorAll(".scope").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    modelScope = btn.dataset.scope;
+    document.querySelectorAll(".scope").forEach((b) => b.classList.toggle("active", b === btn));
+    if (lastDashboard) renderModels();
+  });
+});
+
 /* ---------- kpi ---------- */
 
 function setKpi(prefix, k) {
@@ -26,7 +50,10 @@ function setKpi(prefix, k) {
   $(prefix + "-clients").textContent = fmt.format(k.clients);
 }
 
+let lastDashboard = null;
+
 function renderDashboard(d) {
+  lastDashboard = d;
   setKpi("today", d.today);
   setKpi("month", d.month);
   setKpi("all", d.all_time);
@@ -34,6 +61,7 @@ function renderDashboard(d) {
   renderBars(d.daily30);
   renderHeatmap(d.daily366);
   renderHosts(d.devices);
+  if (activeTab === "models") renderModels();
 }
 
 function renderStatus(text) {
@@ -61,6 +89,51 @@ function renderHosts(devices) {
     meta.textContent = d.updated_at;
     pill.append(name, meta);
     box.append(pill);
+  }
+}
+
+/* ---------- model detail table ---------- */
+
+function renderModels() {
+  if (!lastDashboard) return;
+  const rows = lastDashboard.models[modelScope] || [];
+  const tbody = $("model-rows");
+  tbody.innerHTML = "";
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.textContent = "暂无模型数据";
+    td.style.color = "var(--muted)";
+    tr.append(td);
+    tbody.append(tr);
+    return;
+  }
+  const peak = Math.max(...rows.map((r) => r.tokens), 1);
+  const totalTokens = rows.reduce((s, r) => s + r.tokens, 0);
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const tdModel = document.createElement("td");
+    tdModel.className = "model-cell";
+    tdModel.textContent = r.model;
+    const tdTokens = document.createElement("td");
+    tdTokens.className = "num";
+    tdTokens.textContent = fmt.format(r.tokens);
+    const tdCost = document.createElement("td");
+    tdCost.className = "num";
+    tdCost.textContent = "$" + r.cost.toFixed(2);
+    const tdShare = document.createElement("td");
+    tdShare.className = "model-share-cell";
+    const share = document.createElement("div");
+    share.className = "model-bar";
+    share.style.width = Math.max(2, (r.tokens / peak) * 100) + "%";
+    const shareText = document.createElement("span");
+    shareText.textContent = (totalTokens ? (r.tokens / totalTokens) * 100 : 0).toFixed(1) + "%";
+    shareText.style.display = "block";
+    shareText.style.marginTop = "3px";
+    tdShare.append(share, shareText);
+    tr.append(tdModel, tdTokens, tdCost, tdShare);
+    tbody.append(tr);
   }
 }
 

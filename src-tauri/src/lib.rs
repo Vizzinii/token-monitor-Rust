@@ -6,7 +6,7 @@
 //! token-monitor, MIT) — see ui-web/ file headers for attribution.
 
 use chrono::Datelike;
-use tokenmon::aggregate::DeviceRow;
+use tokenmon::aggregate::{Aggregate, DeviceRow};
 use tokenmon::chart::TrendData;
 use tokenmon::config;
 use tokenmon::fleet;
@@ -34,6 +34,20 @@ struct DeviceView {
 }
 
 #[derive(Debug, serde::Serialize)]
+struct ModelView {
+    model: String,
+    tokens: i64,
+    cost: f64,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct ModelsView {
+    today: Vec<ModelView>,
+    month: Vec<ModelView>,
+    all_time: Vec<ModelView>,
+}
+
+#[derive(Debug, serde::Serialize)]
 struct DashboardView {
     today: KpiView,
     month: KpiView,
@@ -42,6 +56,7 @@ struct DashboardView {
     daily30: Vec<DayView>,
     daily366: Vec<DayView>,
     devices: Vec<DeviceView>,
+    models: ModelsView,
 }
 
 fn kpi_view(period: &tokenmon::record::Period) -> KpiView {
@@ -81,6 +96,28 @@ fn device_views(devices: &[DeviceRow]) -> Vec<DeviceView> {
         .collect()
 }
 
+fn model_views(period: &tokenmon::record::Period) -> Vec<ModelView> {
+    let mut rows: Vec<ModelView> = period
+        .models
+        .iter()
+        .map(|(model, tokens)| ModelView {
+            model: model.clone(),
+            tokens: *tokens,
+            cost: period.model_costs.get(model).copied().unwrap_or(0.0),
+        })
+        .collect();
+    rows.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    rows
+}
+
+fn models_view(aggregate: &Aggregate) -> ModelsView {
+    ModelsView {
+        today: model_views(&aggregate.totals.today),
+        month: model_views(&aggregate.totals.month),
+        all_time: model_views(&aggregate.totals.all_time),
+    }
+}
+
 /// Full dashboard payload after one fresh scan pass. The frontend polls this
 /// every 60 s and on the manual refresh button; the status line mirrors the
 /// TUI/egui wording so behavior stays identical across frontends.
@@ -99,6 +136,7 @@ fn refresh_dashboard() -> Result<DashboardView, String> {
         daily30,
         daily366,
         devices: device_views(&aggregate.devices),
+        models: models_view(&aggregate),
     })
 }
 
