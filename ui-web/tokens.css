@@ -112,7 +112,12 @@
 
 html, body { height: 100%; }
 
+/* Reserve the scrollbar gutter at all times: when the model list crosses the
+   window height (today → month scope) the classic scrollbar appears and would
+   steal ~16px, shifting the whole layout. `stable` keeps the slot constant so
+   nothing jumps (P2-19 scrollbar polish lives below too). */
 body {
+  scrollbar-gutter: stable;
   background:
     radial-gradient(720px 380px at 82% -10%, var(--glow-a), transparent 62%),
     radial-gradient(560px 320px at 4% 112%, var(--glow-b), transparent 60%),
@@ -124,9 +129,25 @@ body {
   user-select: none;
   overflow-y: auto;
   display: flex;
-  flex-direction: column;  gap: 10px;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px 12px 16px;
   transition: background 0.25s ease, color 0.25s ease;
+}
+
+/* Slim acrylic scrollbar: translucent thumb with padding-box clip so the
+   rounded pill floats over the page instead of a chunky system bar */
+::-webkit-scrollbar { width: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 38%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  background-clip: padding-box;
 }
 
 /* monitor figures must stay copyable even though the rest of the UI is
