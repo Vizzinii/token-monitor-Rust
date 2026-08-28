@@ -124,10 +124,17 @@ body {
   user-select: none;
   overflow-y: auto;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-direction: column;  gap: 10px;
   padding: 12px 12px 16px;
   transition: background 0.25s ease, color 0.25s ease;
+}
+
+/* monitor figures must stay copyable even though the rest of the UI is
+   selection-locked (drag regions etc.) — P1-12 */
+.kpi-value, .kpi-sub, #next-scan,
+.model-table td, .host-row .host-name, .host-row .host-num {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .mono, .kpi-value, #next-scan {
