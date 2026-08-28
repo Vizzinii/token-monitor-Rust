@@ -22,6 +22,8 @@
     </div>
     <div class="topbar-right">
       <button id="scan-btn" class="btn">立即扫描</button>
+      <button id="theme-btn" class="icon-btn" title="切换深浅主题">◐</button>
+      <button id="palette-btn" class="icon-btn" title="主题色" style="font-size:14px">🎨</button>
       <div class="win-controls">
         <button id="win-min" class="win-btn" title="最小化">─</button>
         <button id="win-max" class="win-btn" title="最大化">□</button>
@@ -91,6 +93,19 @@
     <h2 class="chart-title">主机</h2>
     <div id="hosts" class="hosts"></div>
   </section>
+
+  <!-- theme color picker -->
+  <div id="palette" class="palette glass" hidden>
+    <div class="palette-label">主题色</div>
+    <div class="palette-swatches">
+      <button class="swatch" data-accent="#5b9dff" style="--swatch:#5b9dff" title="星辉蓝"></button>
+      <button class="swatch" data-accent="#0071e3" style="--swatch:#0071e3" title="苹果蓝"></button>
+      <button class="swatch" data-accent="#10b981" style="--swatch:#10b981" title="翡翠绿"></button>
+      <button class="swatch" data-accent="#f59e0b" style="--swatch:#f59e0b" title="琥珀橙"></button>
+      <button class="swatch" data-accent="#ec4899" style="--swatch:#ec4899" title="蔷薇粉"></button>
+      <button class="swatch" data-accent="#8b5cf6" style="--swatch:#8b5cf6" title="紫罗兰"></button>
+    </div>
+  </div>
 
   <div id="tooltip" class="tooltip" hidden></div>
 

@@ -10,7 +10,8 @@
  *     status: string,
  *     daily30: [{date:"YYYY-MM-DD", tokens, cost}],   // bars & line
  *     daily366: [...],                                 // heatmap & 3D
- *     devices: [{id, hostname, updated_at, expired}],
+ *     devices: [{id, hostname, updated_at, expired, today_tokens, today_cost,
+ *                month_tokens, month_cost}],
  *     models: { today|month|all_time: [{model, tokens, cost}] } }
  */
 "use strict";
@@ -47,6 +48,58 @@ function bindWindowControls() {
   $("win-close").addEventListener("click", () => { win.close(); });
 }
 
+/* ---------- theme: dark/light + accent color, remembered across restarts ---------- */
+
+const THEME_KEY = "tokenmon.theme";
+const ACCENT_KEY = "tokenmon.accent";
+const DEFAULT_ACCENT = "#5b9dff";
+
+function applyTheme() {
+  const saved = localStorage.getItem(THEME_KEY);
+  const dark = saved === null ? true : saved === "dark";
+  document.body.dataset.theme = dark ? "dark" : "light";
+  $("theme-btn").textContent = dark ? "☀" : "☾";
+}
+
+function applyAccent(hex) {
+  document.body.style.setProperty("--accent", hex);
+  document.body.style.setProperty("--accent-strong", hex);
+  // derive a darker accent-deep for gradients
+  document.body.style.setProperty("--accent-deep", shade(hex, -35));
+  document.querySelectorAll(".swatch").forEach((s) => {
+    s.classList.toggle("active", s.dataset.accent === hex);
+  });
+  if (lastDashboard) renderChart(); // repaint chart accents
+}
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.max(0, (n >> 16) + amt));
+  const g = Math.min(255, Math.max(0, ((n >> 8) & 0xff) + amt));
+  const b = Math.min(255, Math.max(0, (n & 0xff) + amt));
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
+function initTheme() {
+  $("theme-btn").addEventListener("click", () => {
+    const current = document.body.dataset.theme === "dark" ? "dark" : "light";
+    localStorage.setItem(THEME_KEY, current === "dark" ? "light" : "dark");
+    applyTheme();
+  });
+  $("palette-btn").addEventListener("click", () => {
+    $("palette").hidden = !$("palette").hidden;
+  });
+  document.querySelectorAll(".swatch").forEach((s) => {
+    s.addEventListener("click", () => {
+      localStorage.setItem(ACCENT_KEY, s.dataset.accent);
+      applyAccent(s.dataset.accent);
+      $("palette").hidden = true;
+    });
+  });
+  applyTheme();
+  applyAccent(localStorage.getItem(ACCENT_KEY) || DEFAULT_ACCENT);
+}
+
 function switchKind(kind) {
   chartKind = kind;
   document.querySelectorAll("#chart-kinds .kind").forEach((b) => {
@@ -58,6 +111,7 @@ function switchKind(kind) {
 $("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-models").addEventListener("click", () => switchTab("models"));
 bindWindowControls();
+initTheme();
 document.querySelectorAll("#chart-kinds .kind").forEach((btn) => {
   btn.addEventListener("click", () => switchKind(btn.dataset.kind));
 });
@@ -124,17 +178,44 @@ function renderHosts(devices) {
     return;
   }
   for (const d of devices) {
-    const pill = document.createElement("span");
-    pill.className = "host-pill" + (d.expired ? " expired" : "");
-    const name = document.createElement("span");
+    const row = document.createElement("div");
+    row.className = "host-row" + (d.expired ? " expired" : "");
+
+    const avatar = document.createElement("div");
+    avatar.className = "host-avatar";
+    avatar.textContent = (d.hostname || "?").charAt(0).toUpperCase();
+
+    const main = document.createElement("div");
+    main.className = "host-main";
+    const name = document.createElement("div");
     name.className = "host-name";
     name.textContent = d.hostname;
-    const meta = document.createElement("span");
+    const meta = document.createElement("div");
     meta.className = "host-meta";
-    meta.textContent = d.updated_at;
-    pill.append(name, meta);
-    box.append(pill);
+    meta.textContent = "更新于 " + d.updated_at + (d.expired ? " · 已过期" : "");
+    main.append(name, meta);
+
+    const nums = document.createElement("div");
+    nums.className = "host-nums";
+    nums.append(
+      hostNum("今日", fmt.format(d.today_tokens), fmtCost(d.today_cost)),
+      hostNum("本月", fmt.format(d.month_tokens), fmtCost(d.month_cost))
+    );
+
+    row.append(avatar, main, nums);
+    box.append(row);
   }
+}
+
+function hostNum(label, tokens, cost) {
+  const cell = document.createElement("div");
+  cell.className = "host-num";
+  const b = document.createElement("b");
+  b.textContent = tokens;
+  const span = document.createElement("span");
+  span.textContent = label + " · " + cost;
+  cell.append(b, span);
+  return cell;
 }
 
 /* ---------- model detail table ---------- */
@@ -339,7 +420,9 @@ function renderLine(days, box) {
 
 /* ---------- 366-day github-style heatmap ---------- */
 
-const HEAT_LEVELS = ["rgba(255,255,255,0.06)", "rgba(91,157,255,0.28)", "rgba(91,157,255,0.5)", "rgba(91,157,255,0.75)", "rgba(34,211,238,0.95)"];
+// Band driven by CSS variables (--heat-0..4) so the heatmap follows the
+// active theme instead of a hard-coded dark-only palette.
+const HEAT_LEVELS = ["var(--heat-0)", "var(--heat-1)", "var(--heat-2)", "var(--heat-3)", "var(--heat-4)"];
 
 function heatLevel(tokens, peak) {
   if (tokens <= 0) return 0;

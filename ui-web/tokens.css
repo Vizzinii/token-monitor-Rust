@@ -1,36 +1,90 @@
 /*
  * tokenmon Tauri PoC — design tokens & base styles.
- * Adapted from token-monitor (github.com/Javis603/token-monitor, MIT):
- * acrylic glass panels, hairline borders, big-number tabular type,
- * inset highlight edges, glow gradients.
+ * Base patterns (acrylic glass, big-number tabular type, hand-drawn SVG
+ * charts) adapted from token-monitor (github.com/Javis603/token-monitor,
+ * MIT). Themes follow the restrained, layered look of Apple / Huawei
+ * marketing pages: generous radii, quiet gradients, hairline separators.
  *
- * The window is transparent + frameless (tauri.conf.json); this CSS paints
- * the actual acrylic: a translucent page with color glows behind blur-glass
- * panels so the desktop shows through.
+ * Theme system: the `:root` block holds the dark theme; `[data-theme=light]`
+ * overrides it. `--accent` is per-theme and can be re-painted at runtime from
+ * the palette picker (ui-web/app.js writes body.style.setProperty). The
+ * window is transparent + frameless, so colors carry alpha.
  */
 
 :root {
-  --bg: rgba(16, 18, 26, 0.55);        /* page tint, lets desktop leak through */
-  --surface-rgb: 30, 34, 48;
-  --surface-alpha: 0.5;
-  --line: rgba(255, 255, 255, 0.1);
+  /* page backdrop (transparent window: desktop + glow fields show through) */
+  --bg: rgba(12, 14, 20, 0.52);
+  --glow-a: rgba(91, 157, 255, 0.30);
+  --glow-b: rgba(34, 211, 238, 0.18);
+
+  --surface: rgba(24, 27, 38, 0.55);
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --surface-3: rgba(255, 255, 255, 0.1);
+  --line: rgba(255, 255, 255, 0.09);
+
   --ink: #f2f2f6;
   --ink-2: #b9bec9;
   --muted: #8a90a0;
+
   --accent: #5b9dff;
   --accent-strong: #22d3ee;
+  --accent-deep: #3d49e8;
+
   --positive: #3ecf8e;
   --danger: #ff6b6b;
-  --glass-filter: blur(26px) saturate(140%);
-  --shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+
+  /* heatmap band — per theme so faint cells stay visible on light paper */
+  --heat-0: rgba(255, 255, 255, 0.07);
+  --heat-1: rgba(91, 157, 255, 0.30);
+  --heat-2: rgba(91, 157, 255, 0.52);
+  --heat-3: rgba(91, 157, 255, 0.78);
+  --heat-4: rgba(34, 211, 238, 0.95);
+
+  --glass-filter: blur(28px) saturate(135%);
+  --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 22px 60px rgba(0, 0, 0, 0.45);
+
+  --r-xl: 22px;   /* hero-grade radius (Apple-style web) */
   --r-lg: 16px;
   --r-md: 11px;
   --r-sm: 7px;
+
   --font-sans: "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "HarmonyOS Sans SC", ui-monospace, "SF Mono", Consolas, "Cascadia Mono", monospace;
 }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
+[data-theme="light"] {
+  --bg: rgba(246, 247, 250, 0.72);
+  --glow-a: rgba(0, 113, 227, 0.12);
+  --glow-b: rgba(16, 185, 129, 0.08);
+
+  --surface: rgba(255, 255, 255, 0.62);
+  --surface-2: rgba(0, 0, 0, 0.04);
+  --surface-3: rgba(0, 0, 0, 0.07);
+  --line: rgba(20, 24, 34, 0.1);
+
+  --ink: #1d1d1f;
+  --ink-2: #4a4a55;
+  --muted: #86868b;
+
+  --accent: #0071e3;
+  --accent-strong: #42a5f5;
+  --accent-deep: #0059c1;
+
+  --positive: #0b8a4a;
+  --danger: #d70015;
+
+  /* heatmap band (light theme) */
+  --heat-0: rgba(0, 0, 0, 0.045);
+  --heat-1: rgba(0, 113, 227, 0.16);
+  --heat-2: rgba(0, 113, 227, 0.34);
+  --heat-3: rgba(0, 113, 227, 0.55);
+  --heat-4: rgba(66, 165, 245, 0.85);
+
+  --glass-filter: blur(28px) saturate(150%);
+  --shadow-sm: 0 6px 18px rgba(31, 41, 55, 0.08);
+  --shadow-lg: 0 22px 60px rgba(31, 41, 55, 0.16);
+}
 
 /* HarmonyOS Sans SC — bundled locally (ui-web/fonts) so the app never
    depends on a system install. Each file mirrors one font-weight step. */
@@ -41,6 +95,8 @@
 @font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Bold.ttf"); font-weight: 700; font-style: normal; }
 @font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Black.ttf"); font-weight: 900; font-style: normal; }
 
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
 /* hidden must win over any display set by component classes (the UA's
    [hidden]{display:none} loses to author .charts{display:flex} otherwise) */
 [hidden] { display: none !important; }
@@ -48,10 +104,9 @@
 html, body { height: 100%; }
 
 body {
-  /* color glow fields behind the glass panels: blue top-right, teal bottom-left */
   background:
-    radial-gradient(680px 360px at 82% -10%, rgba(91, 157, 255, 0.28), transparent 62%),
-    radial-gradient(560px 320px at 4% 112%, rgba(34, 211, 238, 0.20), transparent 60%),
+    radial-gradient(720px 380px at 82% -10%, var(--glow-a), transparent 62%),
+    radial-gradient(560px 320px at 4% 112%, var(--glow-b), transparent 60%),
     var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -63,6 +118,7 @@ body {
   flex-direction: column;
   gap: 10px;
   padding: 12px 12px 16px;
+  transition: background 0.25s ease, color 0.25s ease;
 }
 
 .mono, .kpi-value, #next-scan {
@@ -74,12 +130,12 @@ body {
 /* Acrylic panel recipe: translucent surface + backdrop blur + hairline +
    top highlight. With the transparent window this blurs the desktop behind. */
 .glass {
-  background: rgba(var(--surface-rgb), var(--surface-alpha));
+  background: var(--surface);
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 /* ---------- frameless drag topbar ---------- */
@@ -97,7 +153,7 @@ body {
 .brand-dot {
   width: 10px; height: 10px; border-radius: 50%;
   background: linear-gradient(135deg, var(--accent-strong), var(--accent));
-  box-shadow: 0 0 12px rgba(91, 157, 255, 0.8);
+  box-shadow: 0 0 12px var(--accent);
 }
 .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 .brand-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
@@ -113,26 +169,52 @@ body {
   display: flex; align-items: center; justify-content: center;
   transition: background 0.12s ease, color 0.12s ease;
 }
-.win-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
+.win-btn:hover { background: var(--surface-3); color: var(--ink); }
 .win-close:hover { background: rgba(255, 91, 91, 0.85); color: #fff; }
+
+.icon-btn {
+  appearance: none; border: 1px solid var(--line); cursor: pointer;
+  width: 30px; height: 30px; border-radius: var(--r-md);
+  background: var(--surface-2); color: var(--ink-2); font-size: 15px;
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.05s ease;
+}
+.icon-btn:hover { background: var(--surface-3); color: var(--ink); }
+.icon-btn:active { transform: translateY(1px); }
 
 .btn {
   appearance: none; border: 1px solid var(--line); border-radius: var(--r-md);
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-2);
   color: var(--ink); font: inherit; font-size: 12px; font-weight: 600;
   padding: 6px 14px; cursor: pointer;
   transition: background 0.15s ease, transform 0.05s ease;
 }
-.btn:hover { background: rgba(255, 255, 255, 0.16); }
+.btn:hover { background: var(--surface-3); }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 
 /* ---------- KPI cards (compact 3-up) ---------- */
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.kpi { padding: 12px 14px 11px; }
-.kpi-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
-.kpi-value { font-size: 21px; font-weight: 700; line-height: 1.1; white-space: nowrap; }
-.kpi-sub { margin-top: 5px; font-size: 11px; color: var(--ink-2); }
+.kpi {
+  padding: 13px 15px 12px;
+  overflow: hidden;
+  position: relative;
+}
+/* quiet top gradient like Apple feature cards */
+.kpi::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 46%;
+  background: linear-gradient(180deg, var(--surface-2), transparent);
+  pointer-events: none;
+}
+.kpi-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; position: relative; }
+.kpi-value {
+  font-size: 21px; font-weight: 700; line-height: 1.1; white-space: nowrap;
+  position: relative;
+  background: linear-gradient(120deg, var(--ink), var(--muted));
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: var(--ink);
+}
+.kpi-sub { margin-top: 5px; font-size: 11px; color: var(--ink-2); position: relative; }
 
 /* ---------- status ---------- */
 .status { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; }
@@ -142,22 +224,25 @@ body {
 .status-next { font-size: 11px; color: var(--muted); }
 
 /* ---------- tabs ---------- */
-.tabs { display: flex; gap: 5px; padding: 3px; width: fit-content; background: rgba(var(--surface-rgb), 0.6); border: 1px solid var(--line); border-radius: var(--r-md); }
+.tabs {
+  display: flex; gap: 5px; padding: 3px; width: fit-content;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+}
 .tab {
   appearance: none; border: none; background: transparent; cursor: pointer;
   color: var(--muted); font: inherit; font-size: 12px; font-weight: 600;
-  padding: 6px 18px; border-radius: calc(var(--r-md) - 3px);
+  padding: 7px 20px; border-radius: calc(var(--r-lg) - 4px);
   transition: background 0.15s ease, color 0.15s ease;
 }
 .tab:hover { color: var(--ink-2); }
-.tab.active { background: rgba(255, 255, 255, 0.12); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.tab.active { background: var(--surface-3); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
 
 /* ---------- chart panel ---------- */
-.charts { padding: 13px 14px; }
+.charts { padding: 14px 15px; }
 .chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .chart-title { font-size: 12px; font-weight: 600; color: var(--ink-2); }
 
-.chart-kinds { display: flex; gap: 3px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px; }
+.chart-kinds { display: flex; gap: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px; }
 .kind {
   appearance: none; border: none; background: transparent; cursor: pointer;
   color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
@@ -165,7 +250,7 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 .kind:hover { color: var(--ink-2); }
-.kind.active { background: rgba(91, 157, 255, 0.28); color: var(--ink); }
+.kind.active { background: var(--accent); color: #fff; }
 
 .chart-canvas { width: 100%; }
 .chart-canvas svg { display: block; width: 100%; height: auto; }
@@ -182,10 +267,10 @@ body {
 .legend-swatch { width: 10px; height: 10px; border-radius: 2px; }
 
 /* ---------- model detail table ---------- */
-.models { padding: 13px 14px; }
+.models { padding: 14px 15px; }
 .models-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .models-head .chart-title { margin-bottom: 0; }
-.scope-group { display: flex; gap: 3px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px; }
+.scope-group { display: flex; gap: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px; }
 .scope {
   appearance: none; border: none; background: transparent; cursor: pointer;
   color: var(--muted); font: inherit; font-size: 11px; font-weight: 600;
@@ -193,44 +278,73 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 .scope:hover { color: var(--ink-2); }
-.scope.active { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
+.scope.active { background: var(--surface-3); color: var(--ink); }
 
 .model-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
 .model-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.model-table td { padding: 7px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.04); color: var(--ink-2); }
+.model-table td { padding: 7px 8px; border-bottom: 1px solid rgba(128, 128, 140, 0.12); color: var(--ink-2); }
 .model-table tr:last-child td { border-bottom: none; }
-.model-table tr:hover td { background: rgba(255, 255, 255, 0.03); }
+.model-table tr:hover td { background: var(--surface-2); }
 .model-table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .model-cell { font-weight: 600; color: var(--ink); }
-.model-table th:nth-child(4) { width: 70px; text-align: left; }
-.model-share { color: var(--muted); }
+.model-table th:nth-child(4) { width: 62px; text-align: left; }
 .model-bar-cell { width: 84px; }
 .model-bar { display: block; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-strong)); opacity: 0.85; }
 td.model-pct { color: var(--muted); font-size: 11px; }
 
-/* ---------- hosts ---------- */
-.devices { padding: 13px 14px; }
-.hosts { display: flex; flex-wrap: wrap; gap: 8px; }
-.host-pill {
-  display: flex; align-items: center; gap: 7px;
-  border: 1px solid var(--line); border-radius: 999px;
-  padding: 5px 12px; font-size: 11.5px;
-  background: rgba(255, 255, 255, 0.05);
+/* ---------- hosts (vertical list, one row per machine) ---------- */
+.devices { padding: 14px 15px; }
+.hosts { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+.host-row {
+  display: flex; align-items: center; gap: 12px;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 9px 13px;
+  background: var(--surface-2);
+  transition: background 0.15s ease;
 }
-.host-pill .host-name { color: var(--ink); font-weight: 600; }
-.host-pill .host-meta { color: var(--muted); font-family: var(--font-mono); font-size: 10px; }
-.host-pill.expired { opacity: 0.55; }
-.host-pill.expired .host-name { color: var(--muted); }
+.host-row:hover { background: var(--surface-3); }
+.host-row .host-avatar {
+  width: 30px; height: 30px; border-radius: 9px; flex: 0 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+}
+.host-row .host-main { flex: 1 1 auto; min-width: 0; }
+.host-row .host-name { font-weight: 600; color: var(--ink); font-size: 12.5px; }
+.host-row .host-meta { font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); margin-top: 2px; }
+.host-row .host-nums { display: flex; gap: 14px; flex: 0 0 auto; }
+.host-row .host-num b { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--ink); }
+.host-row .host-num span { font-size: 10px; color: var(--muted); }
+.host-row.expired { opacity: 0.55; }
+.host-row.expired .host-name { color: var(--muted); }
+
+/* ---------- theme palette ---------- */
+.palette {
+  position: fixed; z-index: 60; right: 14px; top: 46px;
+  padding: 12px 14px;
+  display: flex; align-items: center; gap: 12px;
+}
+.palette-label { font-size: 11px; color: var(--muted); }
+.palette-swatches { display: flex; gap: 7px; }
+.swatch {
+  appearance: none; border: 2px solid transparent; cursor: pointer;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+.swatch:hover { transform: scale(1.12); }
+.swatch.active { border-color: var(--ink); }
 
 /* ---------- tooltip ---------- */
 .tooltip {
   position: fixed; pointer-events: none; z-index: 50;
-  background: rgba(10, 11, 16, 0.85);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--line); border-radius: var(--r-sm);
   padding: 7px 11px; font-size: 11px; color: var(--ink);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-sm);
   font-variant-numeric: tabular-nums;
   transform: translate(14px, -50%);
   white-space: nowrap;

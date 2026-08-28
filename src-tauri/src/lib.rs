@@ -31,6 +31,10 @@ struct DeviceView {
     hostname: String,
     updated_at: String,
     expired: bool,
+    today_tokens: i64,
+    today_cost: f64,
+    month_tokens: i64,
+    month_cost: f64,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -92,6 +96,10 @@ fn device_views(devices: &[DeviceRow]) -> Vec<DeviceView> {
             hostname: row.hostname.clone(),
             updated_at: row.updated_at.clone(),
             expired: row.today_expired && row.month_expired,
+            today_tokens: row.today.total_tokens,
+            today_cost: row.today.cost_usd,
+            month_tokens: row.month.total_tokens,
+            month_cost: row.month.cost_usd,
         })
         .collect()
 }
@@ -121,8 +129,18 @@ fn models_view(aggregate: &Aggregate) -> ModelsView {
 /// Full dashboard payload after one fresh scan pass. The frontend polls this
 /// every 60 s and on the manual refresh button; the status line mirrors the
 /// TUI/egui wording so behavior stays identical across frontends.
+///
+/// Async + spawn_blocking: a scan pass parses every client log (seconds of
+/// work). Tauri runs sync commands inline on the WebView2 main thread, which
+/// froze the UI for the whole scan; blocking work must go to a worker thread.
 #[tauri::command]
-fn refresh_dashboard() -> Result<DashboardView, String> {
+async fn refresh_dashboard() -> Result<DashboardView, String> {
+    tauri::async_runtime::spawn_blocking(build_dashboard)
+        .await
+        .map_err(|err| format!("扫描线程: {err}"))?
+}
+
+fn build_dashboard() -> Result<DashboardView, String> {
     let cfg = config::load(None, None);
     let (aggregate, status) = fleet::scan_pass(&cfg)?;
     let today = chrono::Local::now().date_naive();

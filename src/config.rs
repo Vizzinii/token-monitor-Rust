@@ -1,7 +1,10 @@
 //! Environment + CLI configuration and machine identity.
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 pub const DEFAULT_ALL_TIME_SINCE: &str = "2024-01-01";
 pub const APP_DIR: &str = "tokenmon";
@@ -152,18 +155,27 @@ pub fn load(cli_clients: Option<Vec<String>>, cli_since: Option<String>) -> Conf
 /// via `reg query`; on failure falls back to a first-run random value
 /// persisted under `%APPDATA%\tokenmon\fingerprint`. The algorithm is frozen
 /// once published — changing it would split a host into a second device file.
+/// Cached after the first call: the GUI polls every 60 s and re-reading the
+/// registry (a spawned `reg` process) each time is wasteful and, without
+/// CREATE_NO_WINDOW, would flash a console window for every refresh.
 pub fn machine_fingerprint() -> String {
-    if let Some(guid) = read_machine_guid() {
-        return fnv1a_hex6(guid.as_bytes());
-    }
-    persisted_random_fingerprint()
+    static CACHE: OnceLock<String> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            read_machine_guid()
+                .map(|guid| fnv1a_hex6(guid.as_bytes()))
+                .unwrap_or_else(persisted_random_fingerprint)
+        })
+        .clone()
 }
 
+#[cfg(windows)]
 fn read_machine_guid() -> Option<String> {
-    if !cfg!(windows) {
-        return None;
-    }
     let output = Command::new("reg")
+        // The parent is a `windows_subsystem="windows"` process with no
+        // console; without CREATE_NO_WINDOW spawning the console-subsystem
+        // `reg.exe` pops a black window for the duration of the query.
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .args(["query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"])
         .output()
         .ok()?;
@@ -184,6 +196,11 @@ fn read_machine_guid() -> Option<String> {
                 None
             }
         })
+}
+
+#[cfg(not(windows))]
+fn read_machine_guid() -> Option<String> {
+    None
 }
 
 fn fingerprint_file() -> PathBuf {
