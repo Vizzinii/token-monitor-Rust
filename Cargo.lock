@@ -6119,6 +6119,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokenmon",
+ "window-vibrancy",
 ]
 
 [[package]]

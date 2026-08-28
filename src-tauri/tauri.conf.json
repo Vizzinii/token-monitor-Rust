@@ -11,10 +11,12 @@
     "windows": [
       {
         "title": "tokenmon",
-        "width": 1120,
-        "height": 720,
-        "minWidth": 960,
-        "minHeight": 640
+        "width": 460,
+        "height": 640,
+        "minWidth": 400,
+        "minHeight": 520,
+        "transparent": true,
+        "decorations": false
       }
     ],
     "security": {

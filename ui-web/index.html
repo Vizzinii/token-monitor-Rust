@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <!--
   tokenmon Tauri PoC — vanilla HTML/CSS/JS, zero build tools.
-  Design language (dark glass tokens, big-number type, hand-drawn SVG charts)
+  Design language (acrylic glass, big-number type, hand-drawn SVG charts)
   adapted from token-monitor (github.com/Javis603/token-monitor, MIT).
 -->
 <head>
@@ -12,79 +12,81 @@
   <link rel="stylesheet" href="tokens.css">
 </head>
 <body>
-  <div class="shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <span class="brand-name">tokenmon</span>
-        <span class="brand-tag">Tauri PoC</span>
-      </div>
-      <div class="topbar-right">
-        <button id="scan-btn" class="btn">立即扫描</button>
-      </div>
-    </header>
+  <!-- data-tauri-drag-region makes the frameless window draggable by the
+       Tauri core before this script runs -->
+  <header class="topbar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <span class="brand-dot"></span>
+      <span class="brand-name">tokenmon</span>
+      <span class="brand-tag">Tauri PoC</span>
+    </div>
+    <div class="topbar-right">
+      <button id="scan-btn" class="btn">立即扫描</button>
+    </div>
+  </header>
 
-    <section class="kpis">
-      <div class="kpi glass">
-        <div class="kpi-label">今日 · Today</div>
-        <div class="kpi-value mono"><span id="today-tokens">–</span></div>
-        <div class="kpi-sub"><span id="today-cost">–</span> · <span id="today-clients">–</span> 客户端</div>
-      </div>
-      <div class="kpi glass">
-        <div class="kpi-label">本月 · Month</div>
-        <div class="kpi-value mono"><span id="month-tokens">–</span></div>
-        <div class="kpi-sub"><span id="month-cost">–</span> · <span id="month-clients">–</span> 客户端</div>
-      </div>
-      <div class="kpi glass">
-        <div class="kpi-label">全部 · All time</div>
-        <div class="kpi-value mono"><span id="all-tokens">–</span></div>
-        <div class="kpi-sub"><span id="all-cost">–</span> · <span id="all-clients">–</span> 客户端</div>
-      </div>
-    </section>
+  <section class="kpis">
+    <div class="kpi glass">
+      <div class="kpi-label">今日</div>
+      <div class="kpi-value mono"><span id="today-tokens">–</span></div>
+      <div class="kpi-sub"><span id="today-cost">–</span></div>
+    </div>
+    <div class="kpi glass">
+      <div class="kpi-label">本月</div>
+      <div class="kpi-value mono"><span id="month-tokens">–</span></div>
+      <div class="kpi-sub"><span id="month-cost">–</span></div>
+    </div>
+    <div class="kpi glass">
+      <div class="kpi-label">全部</div>
+      <div class="kpi-value mono"><span id="all-tokens">–</span></div>
+      <div class="kpi-sub"><span id="all-cost">–</span></div>
+    </div>
+  </section>
 
-    <section class="status glass">
-      <span id="status-text" class="status-text">启动首扫中…</span>
-      <span id="next-scan" class="status-next mono"></span>
-    </section>
+  <section class="status glass">
+    <span id="status-text" class="status-text">启动首扫中…</span>
+    <span id="next-scan" class="status-next mono"></span>
+  </section>
 
-    <nav class="tabs">
-      <button id="tab-charts" class="tab active">图表</button>
-      <button id="tab-models" class="tab">模型明细</button>
-    </nav>
+  <nav class="tabs">
+    <button id="tab-charts" class="tab active">图表</button>
+    <button id="tab-models" class="tab">模型明细</button>
+  </nav>
 
-    <section id="panel-charts" class="charts glass">
-      <div class="chart-block">
-        <h2 class="chart-title">近 30 天 · tokens</h2>
-        <div id="bars" class="chart-canvas"></div>
+  <section id="panel-charts" class="charts glass">
+    <div class="chart-toolbar">
+      <h2 class="chart-title">趋势 · 近 30 天</h2>
+      <div class="chart-kinds" id="chart-kinds">
+        <button class="kind active" data-kind="bars">柱状</button>
+        <button class="kind" data-kind="line">折线</button>
+        <button class="kind" data-kind="heat">热力</button>
+        <button class="kind" data-kind="sky">3D</button>
       </div>
-      <div class="chart-block">
-        <h2 class="chart-title">近一年 · 热力</h2>
-        <div id="heatmap" class="chart-canvas"></div>
-      </div>
-    </section>
+    </div>
+    <div id="chart-view" class="chart-canvas"></div>
+  </section>
 
-    <section id="panel-models" class="models glass" hidden>
-      <div class="models-head">
-        <h2 class="chart-title">模型明细 · tokens / 成本</h2>
-        <div class="scope-group">
-          <button class="scope active" data-scope="today">今日</button>
-          <button class="scope" data-scope="month">本月</button>
-          <button class="scope" data-scope="all_time">全部</button>
-        </div>
+  <section id="panel-models" class="models glass" hidden>
+    <div class="models-head">
+      <h2 class="chart-title">模型明细</h2>
+      <div class="scope-group">
+        <button class="scope active" data-scope="today">今日</button>
+        <button class="scope" data-scope="month">本月</button>
+        <button class="scope" data-scope="all_time">全部</button>
       </div>
-      <table class="model-table">
-        <thead>
-          <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th class="num">占比</th></tr>
-        </thead>
-        <tbody id="model-rows"></tbody>
-      </table>
-    </section>
+    </div>
+    <table class="model-table">
+      <thead>
+        <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th class="num">占比</th></tr>
+      </thead>
+      <tbody id="model-rows"></tbody>
+    </table>
+  </section>
 
-    <section class="devices glass">
-      <h2 class="chart-title">主机</h2>
-      <div id="hosts" class="hosts"></div>
-    </section>
-  </div>
+  <section class="devices glass">
+    <h2 class="chart-title">主机</h2>
+    <div id="hosts" class="hosts"></div>
+  </section>
 
   <div id="tooltip" class="tooltip" hidden></div>
 

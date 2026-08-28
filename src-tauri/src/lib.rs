@@ -141,7 +141,21 @@ fn refresh_dashboard() -> Result<DashboardView, String> {
 }
 
 fn build_app() -> tauri::Builder<tauri::Wry> {
-    tauri::Builder::<tauri::Wry>::default().invoke_handler(tauri::generate_handler![refresh_dashboard])
+    tauri::Builder::<tauri::Wry>::default()
+        .setup(|app| {
+            // Acrylic (Windows 11) or blurred-glass fallback for the
+            // transparent frameless window; both need the translucent layers
+            // the ui-web CSS paints behind them.
+            #[cfg(windows)]
+            {
+                use tauri::Manager;
+                use window_vibrancy::{apply_acrylic, apply_blur};
+                let win = app.get_webview_window("main").expect("main window");
+                let _ = apply_acrylic(&win, None).or_else(|_| apply_blur(&win, None));
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![refresh_dashboard])
 }
 
 pub fn run() {
