@@ -449,6 +449,7 @@ function renderChart() {
       renderLine(lastDashboard.daily30, box, W); break;
     case "heat":
       label.textContent = "近一年";
+      setAvgLabel(0); // no mean line on the heatmap — clear the title number
       renderHeatmap(lastDashboard.daily366, box, W); break;
   }
 }
@@ -470,28 +471,12 @@ function observeChartResize() {
 
 /* ---------- 30-day bars ---------- */
 
-/** Mean-reference label: dashed line + a chip that sits above it near the
-    right edge. The chip has a translucent backing so it stays readable even
-    when a tall bar runs underneath (P1-11). */
-function appendMeanLabel(g, x, y, text) {
-  const lab = svgEl("text", {
-    x, y, "text-anchor": "end", fill: "var(--muted)", "font-size": 9,
-  });
-  lab.textContent = text;
-  g.append(lab);
-  // measure after attach so getBBox has layout; pad the chip around the text
-  const bb = lab.getBBox();
-  const padX = 5, padY = 3, chipH = bb.height + padY * 2;
-  const chip = svgEl("rect", {
-    x: x - bb.width - padX,
-    y: y - bb.height - padY,
-    width: bb.width + padX * 2,
-    height: chipH,
-    rx: 4,
-    fill: "var(--surface)",
-    opacity: 0.85,
-  });
-  g.insertBefore(chip, lab);
+/** 30-day mean is drawn as a full-width dashed line; the number lives in the
+    panel title (right side, empty whitespace) instead of a chip that could
+    sit under a tall bar (P1-11). */
+function setAvgLabel(avg) {
+  const el = $("chart-avg-label");
+  el.textContent = avg > 0 ? " · 30日均 " + fmtAxis(avg) : "";
 }
 
 function renderBars(days, box, W) {
@@ -514,13 +499,13 @@ function renderBars(days, box, W) {
     g.append(lab);
   }
 
-  // 30-day mean reference line (dashed)
+  // 30-day mean reference line (full-width dashed, no inline label)
   const meanY = padT + plotH - (avg / peak) * plotH;
   g.append(svgEl("line", {
     x1: padL, y1: meanY, x2: W - 14, y2: meanY,
     stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
   }));
-  appendMeanLabel(g, W - 16, meanY - 4, "30日均 " + fmtAxis(avg));
+  setAvgLabel(avg);
 
   days.forEach((d, i) => {
     const h = Math.max(1, (d.tokens / peak) * plotH);
@@ -591,13 +576,13 @@ function renderLine(days, box, W) {
     g.append(lab);
   }
 
-  // 30-day mean reference line (dashed)
+  // 30-day mean reference line (full-width dashed, no inline label)
   const meanY = py(avg);
   g.append(svgEl("line", {
     x1: padL, y1: meanY, x2: W - 14, y2: meanY,
     stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
   }));
-  appendMeanLabel(g, W - 16, meanY - 4, "30日均 " + fmtAxis(avg));
+  setAvgLabel(avg);
 
   const areaPoly = svgEl("polygon", { points: area, fill: "url(#line-grad)", opacity: 0.35 });
   const defs = svgEl("defs", {});
