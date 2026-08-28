@@ -102,6 +102,20 @@ body {
 .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 .brand-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
 
+.topbar-right { display: flex; align-items: center; gap: 8px; }
+
+/* frameless window controls (min / max / close) */
+.win-controls { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+.win-btn {
+  appearance: none; border: none; background: transparent; cursor: pointer;
+  width: 34px; height: 26px; border-radius: var(--r-sm);
+  color: var(--ink-2); font-size: 12px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.win-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
+.win-close:hover { background: rgba(255, 91, 91, 0.85); color: #fff; }
+
 .btn {
   appearance: none; border: 1px solid var(--line); border-radius: var(--r-md);
   background: rgba(255, 255, 255, 0.08);
@@ -164,9 +178,6 @@ body {
 .heat-cell:hover { opacity: 0.72; }
 @keyframes heat-in { from { opacity: 0; } }
 
-.sky-group { transition: opacity 0.12s ease; }
-.sky-group:hover { opacity: 0.8; }
-
 .legend { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 10px; color: var(--muted); }
 .legend-swatch { width: 10px; height: 10px; border-radius: 2px; }
 
@@ -191,10 +202,11 @@ body {
 .model-table tr:hover td { background: rgba(255, 255, 255, 0.03); }
 .model-table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .model-cell { font-weight: 600; color: var(--ink); }
+.model-table th:nth-child(4) { width: 70px; text-align: left; }
 .model-share { color: var(--muted); }
-.model-bar-cell { width: 90px; }
+.model-bar-cell { width: 84px; }
 .model-bar { display: block; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-strong)); opacity: 0.85; }
-td.model-share-cell { text-align: right; }
+td.model-pct { color: var(--muted); font-size: 11px; }
 
 /* ---------- hosts ---------- */
 .devices { padding: 13px 14px; }

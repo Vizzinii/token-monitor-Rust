@@ -22,6 +22,11 @@
     </div>
     <div class="topbar-right">
       <button id="scan-btn" class="btn">立即扫描</button>
+      <div class="win-controls">
+        <button id="win-min" class="win-btn" title="最小化">─</button>
+        <button id="win-max" class="win-btn" title="最大化">□</button>
+        <button id="win-close" class="win-btn win-close" title="关闭">✕</button>
+      </div>
     </div>
   </header>
 
@@ -49,24 +54,11 @@
   </section>
 
   <nav class="tabs">
-    <button id="tab-charts" class="tab active">图表</button>
-    <button id="tab-models" class="tab">模型明细</button>
+    <button id="tab-models" class="tab active">模型明细</button>
+    <button id="tab-charts" class="tab">图表</button>
   </nav>
 
-  <section id="panel-charts" class="charts glass">
-    <div class="chart-toolbar">
-      <h2 class="chart-title">趋势 · <span id="chart-window-label">近 30 天</span></h2>
-      <div class="chart-kinds" id="chart-kinds">
-        <button class="kind active" data-kind="bars">柱状</button>
-        <button class="kind" data-kind="line">折线</button>
-        <button class="kind" data-kind="heat">热力</button>
-        <button class="kind" data-kind="sky">3D</button>
-      </div>
-    </div>
-    <div id="chart-view" class="chart-canvas"></div>
-  </section>
-
-  <section id="panel-models" class="models glass" hidden>
+  <section id="panel-models" class="models glass">
     <div class="models-head">
       <h2 class="chart-title">模型明细</h2>
       <div class="scope-group">
@@ -77,10 +69,22 @@
     </div>
     <table class="model-table">
       <thead>
-        <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th class="num">占比</th></tr>
+        <tr><th>模型</th><th class="num">Tokens</th><th class="num">成本</th><th>占比</th><th class="num">占比%</th></tr>
       </thead>
       <tbody id="model-rows"></tbody>
     </table>
+  </section>
+
+  <section id="panel-charts" class="charts glass" hidden>
+    <div class="chart-toolbar">
+      <h2 class="chart-title">趋势 · <span id="chart-window-label">近 30 天</span></h2>
+      <div class="chart-kinds" id="chart-kinds">
+        <button class="kind active" data-kind="bars">柱状</button>
+        <button class="kind" data-kind="line">折线</button>
+        <button class="kind" data-kind="heat">热力</button>
+      </div>
+    </div>
+    <div id="chart-view" class="chart-canvas"></div>
   </section>
 
   <section class="devices glass">

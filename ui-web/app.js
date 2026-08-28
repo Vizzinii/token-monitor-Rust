@@ -17,12 +17,13 @@
 
 const REFRESH_MS = 60_000;
 const fmt = new Intl.NumberFormat("en-US");
+const fmtCost = (v) => "$" + v.toFixed(4);
 
 const $ = (id) => document.getElementById(id);
 
 /* ---------- tab + chart-kind switching ---------- */
 
-let activeTab = "charts";
+let activeTab = "models";
 let chartKind = "bars";
 let modelScope = "today";
 let lastDashboard = null;
@@ -34,6 +35,16 @@ function switchTab(tab) {
   $("panel-charts").hidden = tab !== "charts";
   $("panel-models").hidden = tab !== "models";
   if (tab === "models" && lastDashboard) renderModels();
+  if (tab === "charts" && lastDashboard) renderChart();
+}
+
+/* frameless window controls (Tauri 2 window API, withGlobalTauri) */
+function bindWindowControls() {
+  if (!window.__TAURI__ || !window.__TAURI__.window) return;
+  const win = window.__TAURI__.window.getCurrentWindow();
+  $("win-min").addEventListener("click", () => { win.minimize(); });
+  $("win-max").addEventListener("click", () => { win.toggleMaximize(); });
+  $("win-close").addEventListener("click", () => { win.close(); });
 }
 
 function switchKind(kind) {
@@ -46,6 +57,7 @@ function switchKind(kind) {
 
 $("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-models").addEventListener("click", () => switchTab("models"));
+bindWindowControls();
 document.querySelectorAll("#chart-kinds .kind").forEach((btn) => {
   btn.addEventListener("click", () => switchKind(btn.dataset.kind));
 });
@@ -83,7 +95,7 @@ function animateNumber(entry, next) {
 
 function setKpi(prefix, k) {
   animateNumber(kpiEls[prefix], k.tokens);
-  $(prefix + "-cost").textContent = "$" + k.cost.toFixed(2);
+  $(prefix + "-cost").textContent = fmtCost(k.cost);
 }
 
 function renderDashboard(d) {
@@ -135,7 +147,7 @@ function renderModels() {
   if (!rows.length) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 4;
+    td.colSpan = 5;
     td.textContent = "暂无模型数据";
     td.style.color = "var(--muted)";
     tr.append(td);
@@ -154,18 +166,17 @@ function renderModels() {
     tdTokens.textContent = fmt.format(r.tokens);
     const tdCost = document.createElement("td");
     tdCost.className = "num";
-    tdCost.textContent = "$" + r.cost.toFixed(2);
-    const tdShare = document.createElement("td");
-    tdShare.className = "model-share-cell";
+    tdCost.textContent = fmtCost(r.cost);
+    const tdBar = document.createElement("td");
+    tdBar.className = "model-bar-cell";
     const share = document.createElement("div");
     share.className = "model-bar";
     share.style.width = Math.max(2, (r.tokens / peak) * 100) + "%";
-    const shareText = document.createElement("span");
-    shareText.textContent = (totalTokens ? (r.tokens / totalTokens) * 100 : 0).toFixed(1) + "%";
-    shareText.style.display = "block";
-    shareText.style.marginTop = "2px";
-    tdShare.append(share, shareText);
-    tr.append(tdModel, tdTokens, tdCost, tdShare);
+    tdBar.append(share);
+    const tdPct = document.createElement("td");
+    tdPct.className = "num model-pct";
+    tdPct.textContent = (totalTokens ? (r.tokens / totalTokens) * 100 : 0).toFixed(1) + "%";
+    tr.append(tdModel, tdTokens, tdCost, tdBar, tdPct);
     tbody.append(tr);
   }
 }
@@ -214,9 +225,6 @@ function renderChart() {
     case "heat":
       label.textContent = "近一年";
       renderHeatmap(lastDashboard.daily366, box); break;
-    case "sky":
-      label.textContent = "近一年";
-      renderSkyline(lastDashboard.daily366, box); break;
   }
 }
 
@@ -255,7 +263,7 @@ function renderBars(days, box) {
       showTooltip(e.clientX, e.clientY,
         `<div class="tt-date">${d.date}</div>` +
         `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">$${d.cost.toFixed(2)}</div>`);
+        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
     });
     rect.addEventListener("pointerleave", hideTooltip);
     g.append(rect);
@@ -319,7 +327,7 @@ function renderLine(days, box) {
       showTooltip(e.clientX, e.clientY,
         `<div class="tt-date">${d.date}</div>` +
         `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">$${d.cost.toFixed(2)}</div>`);
+        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
     });
     dot.addEventListener("pointerleave", hideTooltip);
     g.append(dot);
@@ -392,7 +400,7 @@ function renderHeatmap(days, box) {
       showTooltip(e.clientX, e.clientY,
         `<div class="tt-date">${d.date}</div>` +
         `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">$${d.cost.toFixed(2)}</div>`);
+        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
     } else {
       hideTooltip(150);
     }
@@ -409,129 +417,6 @@ function renderHeatmap(days, box) {
     legend.append(sw);
   }
   legend.innerHTML += "<span>多</span>";
-  box.append(legend);
-}
-
-/* ---------- 366-day 3D heat chart (isometric column grid) ---------- */
-
-// Renders the year as a 53-week × 7-day grid of columns standing on a base
-// plane, viewed from a fixed high angle — the bar3D look of the reference
-// (wuyonggithub.github.io/charts/3DHeatChart-examples.html): depth from the
-// staggered rows, height ∝ tokens, color band blue → cyan mapping the value.
-// Faces per column: top (lightest), front-left, front-right (darker) so the
-// height reads as a solid block.
-
-const SKY_BAND = [
-  { top: "#24365c", side: "#17233f", deep: "#10182e" }, // low values
-  { top: "#2e6bd6", side: "#234f9e", deep: "#1a3d7c" },
-  { top: "#3d8bf5", side: "#2c68b8", deep: "#21538f" },
-  { top: "#2cc2e0", side: "#1f93ab", deep: "#187a8f" },
-  { top: "#22d3ee", side: "#17a6bd", deep: "#128a9e" }, // peak
-];
-
-const SKY_COLS = 53, SKY_ROWS = 7;
-
-function skyBandIndex(ratio) {
-  if (ratio <= 0.2) return 0;
-  if (ratio <= 0.4) return 1;
-  if (ratio <= 0.6) return 2;
-  if (ratio <= 0.8) return 3;
-  return 4;
-}
-
-function renderSkyline(days, box) {
-  const W = 1000, H = 300;
-  const BASE_H = 8;            // ground plane thickness
-  const CW = 9, CH = 6;        // half column width / half depth
-  const MAX_H = 170;
-  const stepX = CW * 2 + 2;
-  const stepY = CH * 2 + 2;
-
-  // ground grid origin where the backmost row sits; rows step forward/down
-  const gridW = (SKY_COLS - 1) * stepX;
-  const gridD = (SKY_ROWS - 1) * stepY;
-  const originX = (W - gridW) / 2;
-  const originY = 40 + BASE_H + CH;
-
-  const peak = Math.max(...days.map((d) => d.tokens), 1);
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
-  const g = svgEl("g", {});
-
-  // ---- ground plane: a filled base with a column grid drawn on top ----
-  const ground = svgEl("path", {
-    d: `M ${originX - CW} ${originY} ` +
-       `L ${originX + gridW + CW} ${originY} ` +
-       `L ${originX + gridW + CW} ${originY + gridD} ` +
-       `L ${originX - CW} ${originY + gridD} Z`,
-    fill: "rgba(16, 24, 46, 0.85)", stroke: "rgba(91,157,255,0.18)", "stroke-width": 1.5,
-  });
-  g.append(ground);
-  for (let col = 0; col <= SKY_COLS; col++) {
-    g.append(svgEl("line", {
-      x1: originX + col * stepX - CW, y1: originY, x2: originX + col * stepX - CW, y2: originY + gridD,
-      stroke: "rgba(91,157,255,0.10)", "stroke-width": 1,
-    }));
-  }
-  for (let row = 0; row <= SKY_ROWS; row++) {
-    g.append(svgEl("line", {
-      x1: originX - CW, y1: originY + row * stepY, x2: originX + gridW + CW, y2: originY + row * stepY,
-      stroke: "rgba(91,157,255,0.10)", "stroke-width": 1,
-    }));
-  }
-
-  // ---- columns, drawn back-to-front so nearer rows overlap correctly ----
-  const blocks = [];
-  days.forEach((d, i) => {
-    if (!d) return;
-    const col = i % SKY_COLS, row = Math.floor(i / SKY_COLS);
-    if (row >= SKY_ROWS) return;
-    const cx = originX + col * stepX;
-    const cz = originY + row * stepY;       // ground-center y
-    const h = Math.max(1.5, (d.tokens / peak) * MAX_H);
-    const top = cz - h;
-    const band = SKY_BAND[skyBandIndex(d.tokens / peak)];
-    blocks.push({ d, col, row, cz, h, top, band, sort: col + row });
-  });
-  blocks.sort((a, b) => a.sort - b.sort);
-
-  for (const b of blocks) {
-    const { d, cz, h, top, band } = b;
-    // top diamond, front-left and front-right quads project the block
-    const topFace = `${cz - CW},${top} ${cz},${top - CH} ${cz + CW},${top} ${cz},${top + CH}`;
-    const leftFace = `${cz - CW},${top} ${cz},${top - CH} ${cz},${top + h - CH} ${cz - CW},${top + h}`;
-    const rightFace = `${cz + CW},${top} ${cz},${top - CH} ${cz},${top + h - CH} ${cz + CW},${top + h}`;
-
-    const grp = svgEl("g", { class: "sky-group" });
-    grp.append(svgEl("polygon", { points: topFace, fill: band.top, "stroke": "rgba(255,255,255,0.15)", "stroke-width": 0.5 }));
-    grp.append(svgEl("polygon", { points: leftFace, fill: band.side }));
-    grp.append(svgEl("polygon", { points: rightFace, fill: band.deep }));
-    grp.addEventListener("pointerenter", (e) => {
-      grp.style.opacity = "0.82";
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">$${d.cost.toFixed(2)}</div>`);
-    });
-    grp.addEventListener("pointerleave", () => {
-      grp.style.opacity = "";
-      hideTooltip(150);
-    });
-    g.append(grp);
-  }
-
-  svg.append(g);
-  box.append(svg);
-
-  const legend = document.createElement("div");
-  legend.className = "legend";
-  legend.innerHTML = "<span>低</span>";
-  for (const b of SKY_BAND) {
-    const sw = document.createElement("span");
-    sw.className = "legend-swatch";
-    sw.style.background = b.top;
-    legend.append(sw);
-  }
-  legend.innerHTML += "<span>高</span>";
   box.append(legend);
 }
 
