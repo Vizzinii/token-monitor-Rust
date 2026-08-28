@@ -510,13 +510,6 @@ function renderBars(days, box, W) {
       opacity: 0.9,
     });
     rect.style.setProperty("--delay", (i * 8) + "ms");
-    rect.addEventListener("pointerenter", (e) => {
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
-    });
-    rect.addEventListener("pointerleave", hideTooltip);
     g.append(rect);
 
     if (i === 0 || i === n - 1) {
@@ -528,6 +521,24 @@ function renderBars(days, box, W) {
 
   svg.append(g);
   box.append(svg);
+
+  // Container-level hit testing (same as the heatmap): map the pointer back to
+  // a bar slot so hover stays sticky across the gaps between bars.
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((e.clientX - r.left) / r.width) * W;
+    const i = Math.floor((vx - padL) / slot);
+    const d = days[i];
+    if (d && i >= 0 && i < n) {
+      showTooltip(e.clientX, e.clientY,
+        `<div class="tt-date">${d.date}</div>` +
+        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
+        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
+    } else {
+      hideTooltip(150);
+    }
+  });
+  svg.addEventListener("pointerleave", () => hideTooltip(0));
 }
 
 /* ---------- 30-day line / area ---------- */
@@ -585,18 +596,29 @@ function renderLine(days, box, W) {
       fill: i === n - 1 ? "var(--accent-strong)" : "var(--accent)",
     });
     dot.style.setProperty("--delay", (i * 8) + "ms");
-    dot.addEventListener("pointerenter", (e) => {
-      showTooltip(e.clientX, e.clientY,
-        `<div class="tt-date">${d.date}</div>` +
-        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
-        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
-    });
-    dot.addEventListener("pointerleave", hideTooltip);
     g.append(dot);
   });
 
   svg.append(g);
   box.append(svg);
+
+  // Container-level hit testing: snap the pointer x to the nearest data point
+  // (half a step on either side) so the tip stays put between dots.
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((e.clientX - r.left) / r.width) * W;
+    const i = Math.round((vx - padL) / step);
+    const d = days[i];
+    if (d && i >= 0 && i < n) {
+      showTooltip(e.clientX, e.clientY,
+        `<div class="tt-date">${d.date}</div>` +
+        `<div class="tt-val">${fmt.format(d.tokens)} tokens</div>` +
+        `<div class="tt-val">${fmtCost(d.cost)}</div>`);
+    } else {
+      hideTooltip(150);
+    }
+  });
+  svg.addEventListener("pointerleave", () => hideTooltip(0));
 }
 
 /* ---------- 366-day github-style heatmap ---------- */
