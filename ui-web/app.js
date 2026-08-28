@@ -44,8 +44,32 @@ document.querySelectorAll(".scope").forEach((btn) => {
 
 /* ---------- kpi ---------- */
 
+// Rolling number counters (ease-out-quart, token-monitor style): on refresh
+// the digits glide from the old value to the new one instead of snapping.
+const kpiEls = {
+  today: { el: $("today-tokens"), last: null },
+  month: { el: $("month-tokens"), last: null },
+  all: { el: $("all-tokens"), last: null },
+};
+
+function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+
+function animateNumber(entry, next) {
+  const from = entry.last == null ? next : entry.last;
+  entry.last = next;
+  const start = performance.now();
+  const dur = 700;
+  function frame(now) {
+    const t = Math.min(1, (now - start) / dur);
+    const v = Math.round(from + (next - from) * easeOutQuart(t));
+    entry.el.textContent = fmt.format(v);
+    if (t < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
 function setKpi(prefix, k) {
-  $(prefix + "-tokens").textContent = fmt.format(k.tokens);
+  animateNumber(kpiEls[prefix], k.tokens);
   $(prefix + "-cost").textContent = "$" + k.cost.toFixed(2);
   $(prefix + "-clients").textContent = fmt.format(k.clients);
 }
@@ -193,6 +217,7 @@ function renderBars(days) {
       fill: i === n - 1 ? "var(--accent-strong)" : "var(--accent)",
       opacity: 0.9,
     });
+    rect.style.setProperty("--delay", (i * 8) + "ms");
     rect.addEventListener("pointerenter", (e) => {
       showTooltip(e.clientX, e.clientY,
         `<div class="tt-date">${d.date}</div>` +
@@ -230,6 +255,8 @@ function heatLevel(tokens, peak) {
 function renderHeatmap(days) {
   const box = $("heatmap");
   box.innerHTML = "";
+  // GitHub-style layout: columns are weeks, rows are weekdays. days[0] is the
+  // oldest day (chronological), so day i sits at (week = floor(i/7), row = i%7).
   const W = 1000, CELL = 14, GAP = 3;
   const cols = Math.ceil(days.length / 7);
   const H = 7 * (CELL + GAP) + 10;
@@ -239,12 +266,13 @@ function renderHeatmap(days) {
   const g = svgEl("g", {});
   days.forEach((d, i) => {
     if (!d) return;
-    const col = i % cols, row = Math.floor(i / cols);
+    const col = Math.floor(i / 7), row = i % 7;
     const x = col * (CELL + GAP), y = row * (CELL + GAP);
     const rect = svgEl("rect", {
       x, y, width: CELL, height: CELL, rx: 2.5, class: "heat-cell",
       fill: HEAT_LEVELS[heatLevel(d.tokens, peak)],
     });
+    rect.style.setProperty("--delay", (col * 10) + "ms");
     rect.addEventListener("pointerenter", (e) => {
       showTooltip(e.clientX, e.clientY,
         `<div class="tt-date">${d.date}</div>` +
@@ -255,14 +283,14 @@ function renderHeatmap(days) {
     g.append(rect);
   });
 
-  // month labels along the top
+  // month labels: first day of each month column (the column that day starts)
   const months = new Map();
   days.forEach((d, i) => {
     const m = d.date.slice(0, 7); // YYYY-MM
     if (!months.has(m)) months.set(m, i);
   });
   for (const [m, i] of months) {
-    const col = i % cols;
+    const col = Math.floor(i / 7);
     const lab = svgEl("text", { x: col * (CELL + GAP), y: H - 2, fill: "var(--muted)", "font-size": 9 });
     lab.textContent = m.slice(5) + "月";
     g.append(lab);
