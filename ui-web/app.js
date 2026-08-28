@@ -42,10 +42,13 @@ function switchTab(tab) {
   activeTab = tab;
   $("tab-charts").classList.toggle("active", tab === "charts");
   $("tab-models").classList.toggle("active", tab === "models");
+  $("tab-hosts").classList.toggle("active", tab === "hosts");
   $("panel-charts").hidden = tab !== "charts";
   $("panel-models").hidden = tab !== "models";
+  $("panel-hosts").hidden = tab !== "hosts";
   if (tab === "models" && lastDashboard) renderModels();
   if (tab === "charts" && lastDashboard) renderChart();
+  if (tab === "hosts" && lastDashboard) renderHosts(lastDashboard.devices);
 }
 
 /* frameless window controls (Tauri 2 window API, withGlobalTauri) */
@@ -152,6 +155,7 @@ function switchKind(kind) {
 
 $("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-models").addEventListener("click", () => switchTab("models"));
+$("tab-hosts").addEventListener("click", () => switchTab("hosts"));
 bindWindowControls();
 initTheme();
 observeChartResize();
@@ -294,7 +298,7 @@ function renderDashboard(d) {
   renderMonthDelta("month", d.daily366);
   renderStatus(d.status);
   renderChart();
-  renderHosts(d.devices);
+  if (activeTab === "hosts") renderHosts(d.devices);
   if (activeTab === "models") renderModels();
 }
 
