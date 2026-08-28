@@ -1,2 +1,5 @@
 /target
 /.zcode
+
+# tauri-build generated schemas (regenerated on every build)
+src-tauri/gen/
