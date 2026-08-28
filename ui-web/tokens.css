@@ -26,6 +26,11 @@
   --ink-2: #b9bec9;
   --muted: #8a90a0;
 
+  /* chart gridlines + panel top highlight — theme-aware, not hard-coded
+     white (white-on-white vanished in the light theme) */
+  --grid: rgba(255, 255, 255, 0.07);
+  --edge-highlight: rgba(255, 255, 255, 0.1);
+
   --accent: #5b9dff;
   --accent-strong: #22d3ee;
   --accent-deep: #3d49e8;
@@ -67,6 +72,9 @@
   --ink: #1d1d1f;
   --ink-2: #4a4a55;
   --muted: #86868b;
+
+  --grid: rgba(20, 24, 34, 0.1);
+  --edge-highlight: rgba(255, 255, 255, 0.55);
 
   --accent: #0071e3;
   --accent-strong: #42a5f5;
@@ -136,7 +144,7 @@ body {
   -webkit-backdrop-filter: var(--glass-filter);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--edge-highlight);
 }
 
 /* ---------- frameless drag topbar ---------- */
@@ -222,6 +230,7 @@ body {
 .kpi-value {
   font-size: 19px; font-weight: 700; line-height: 1.1; white-space: nowrap;
   position: relative;
+  overflow: hidden; text-overflow: clip;
   background: linear-gradient(120deg, var(--ink), var(--muted));
   -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; color: var(--ink);
@@ -253,7 +262,7 @@ body {
   transition: background 0.15s ease, color 0.15s ease;
 }
 .tab:hover { color: var(--ink-2); }
-.tab.active { background: var(--surface-3); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.tab.active { background: var(--surface-3); color: var(--ink); box-shadow: inset 0 1px 0 var(--edge-highlight); }
 
 /* ---------- chart panel ---------- */
 .charts { padding: 14px 15px; }

@@ -176,9 +176,21 @@ const kpiEls = {
 
 function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
 
+/* The card is ~110px wide; a 10+ digit full-format number (1,000,000,000+)
+   would clip under the 19px size. Step the font size down by digit count so
+   the whole number always fits (P0: data must never be silently cut). */
+function kpiFontSize(tokens) {
+  const digits = fmt.format(tokens).length; // includes thousands separators
+  if (digits >= 15) return "11px";
+  if (digits >= 13) return "13px";
+  if (digits >= 11) return "15px";
+  return "19px";
+}
+
 function animateNumber(entry, next) {
   const from = entry.last == null ? next : entry.last;
   entry.last = next;
+  entry.el.style.fontSize = kpiFontSize(next);
   const start = performance.now();
   const dur = 700;
   function frame(now) {
@@ -468,7 +480,7 @@ function renderBars(days, box, W) {
 
   for (let i = 0; i <= 4; i++) {
     const y = padT + plotH - (plotH * i) / 4;
-    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
+    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "var(--grid)", "stroke-width": 1 }));
     const lab = svgEl("text", { x: padL - 7, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9.5 });
     lab.textContent = fmtAxis((peak * i) / 4);
     g.append(lab);
@@ -536,7 +548,7 @@ function renderLine(days, box, W) {
 
   for (let i = 0; i <= 4; i++) {
     const y = padT + plotH - (plotH * i) / 4;
-    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
+    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "var(--grid)", "stroke-width": 1 }));
     const lab = svgEl("text", { x: padL - 7, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9.5 });
     lab.textContent = fmtAxis((peak * i) / 4);
     g.append(lab);
@@ -599,10 +611,15 @@ function heatLevel(tokens, peak) {
 }
 
 function renderHeatmap(days, box, W) {
-  const GAP = 3, padL = 6, padR = 6, padB = 16;
+  const padL = 6, padR = 6, padB = 16;
   const cols = Math.ceil(days.length / 7);
-  // cell size adapts to the actual container width so the grid fills it
-  const CELL = Math.max(6, Math.min(16, (W - padL - padR - (cols - 1) * GAP) / cols));
+  // Cell size must fit the real container width: the previous Math.max(6,..)
+  // floor made a 53-column grid 74px wider than the viewBox and the rightmost
+  // ~8 weeks were clipped. Tighten the gap on narrow windows and re-check the
+  // total instead of trusting a single-cell clamp.
+  const GAP = W < 520 ? 2 : 3;
+  const CELL = Math.min(16, Math.max(3, (W - padL - padR - (cols - 1) * GAP) / cols));
+  const gridW = padL + cols * CELL + (cols - 1) * GAP + padR;
   const H = 7 * (CELL + GAP) + padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
 
