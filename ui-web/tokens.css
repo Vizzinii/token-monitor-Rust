@@ -110,14 +110,20 @@
    [hidden]{display:none} loses to author .charts{display:flex} otherwise) */
 [hidden] { display: none !important; }
 
-html, body { height: 100%; }
-
-/* Reserve the scrollbar gutter at all times: when the model list crosses the
-   window height (today → month scope) the classic scrollbar appears and would
-   steal ~16px, shifting the whole layout. `stable` keeps the slot constant so
-   nothing jumps (P2-19 scrollbar polish lives below too). */
-body {
+/* Scrolling happens on the viewport, not on body: with `html` left at
+   overflow:visible, body's overflow-y propagates to the viewport and body
+   never scrolls itself. So the scrollbar gutter must be reserved on `html` —
+   putting `scrollbar-gutter` on body does nothing and the classic scrollbar
+   still pops in/out when the model list crosses the window height, shifting
+   the whole layout. `stable` keeps the slot constant so nothing jumps. */
+html {
+  height: 100%;
+  overflow-y: auto;
   scrollbar-gutter: stable;
+}
+
+body {
+  height: 100%;
   background:
     radial-gradient(720px 380px at 82% -10%, var(--glow-a), transparent 62%),
     radial-gradient(560px 320px at 4% 112%, var(--glow-b), transparent 60%),
@@ -127,7 +133,6 @@ body {
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
   user-select: none;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
