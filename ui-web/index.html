@@ -34,19 +34,37 @@
 
   <section class="kpis">
     <div class="kpi glass">
-      <div class="kpi-label">今日</div>
+      <div class="kpi-head">
+        <div class="kpi-label">今日</div>
+        <div class="kpi-delta" id="delta-today"></div>
+      </div>
       <div class="kpi-value mono"><span id="today-tokens">–</span></div>
-      <div class="kpi-sub"><span id="today-cost">–</span></div>
+      <div class="kpi-foot">
+        <div class="kpi-sub"><span id="today-cost">–</span></div>
+        <div class="kpi-spark"><svg id="spark-today" preserveAspectRatio="none"></svg></div>
+      </div>
     </div>
     <div class="kpi glass">
-      <div class="kpi-label">本月</div>
+      <div class="kpi-head">
+        <div class="kpi-label">本月</div>
+        <div class="kpi-delta" id="delta-month"></div>
+      </div>
       <div class="kpi-value mono"><span id="month-tokens">–</span></div>
-      <div class="kpi-sub"><span id="month-cost">–</span></div>
+      <div class="kpi-foot">
+        <div class="kpi-sub"><span id="month-cost">–</span></div>
+        <div class="kpi-spark"><svg id="spark-month" preserveAspectRatio="none"></svg></div>
+      </div>
     </div>
     <div class="kpi glass">
-      <div class="kpi-label">全部</div>
+      <div class="kpi-head">
+        <div class="kpi-label">全部</div>
+        <div class="kpi-delta" id="delta-all"></div>
+      </div>
       <div class="kpi-value mono"><span id="all-tokens">–</span></div>
-      <div class="kpi-sub"><span id="all-cost">–</span></div>
+      <div class="kpi-foot">
+        <div class="kpi-sub"><span id="all-cost">–</span></div>
+        <div class="kpi-spark"><svg id="spark-all" preserveAspectRatio="none"></svg></div>
+      </div>
     </div>
   </section>
 

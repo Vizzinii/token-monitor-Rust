@@ -20,6 +20,15 @@ const REFRESH_MS = 60_000;
 const fmt = new Intl.NumberFormat("en-US");
 const fmtCost = (v) => "$" + v.toFixed(4);
 
+/* compact axis label: 1.2M / 890K / 123 — the raw full number overflows the
+   narrow 460px window's left gutter */
+function fmtAxis(v) {
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + "B";
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
+  if (v >= 1e3) return (v / 1e3).toFixed(0) + "K";
+  return String(Math.round(v));
+}
+
 const $ = (id) => document.getElementById(id);
 
 /* ---------- tab + chart-kind switching ---------- */
@@ -54,22 +63,50 @@ const THEME_KEY = "tokenmon.theme";
 const ACCENT_KEY = "tokenmon.accent";
 const DEFAULT_ACCENT = "#5b9dff";
 
+/* accent → strong pairing: the strong tone feeds gradients and the heatmap
+   top band, so it must stay chromatically close but visibly brighter */
+const ACCENT_PAIRS = {
+  "#5b9dff": "#22d3ee", // 星辉蓝
+  "#0071e3": "#42a5f5", // 苹果蓝
+  "#10b981": "#34d399", // 翡翠绿
+  "#f59e0b": "#fbbf24", // 琥珀橙
+  "#ec4899": "#f472b6", // 蔷薇粉
+  "#8b5cf6": "#a78bfa", // 紫罗兰
+};
+
 function applyTheme() {
   const saved = localStorage.getItem(THEME_KEY);
   const dark = saved === null ? true : saved === "dark";
   document.body.dataset.theme = dark ? "dark" : "light";
   $("theme-btn").textContent = dark ? "☀" : "☾";
+  if (lastDashboard && activeTab === "charts") renderChart(); // heat band is accent/theme driven
 }
 
 function applyAccent(hex) {
   document.body.style.setProperty("--accent", hex);
-  document.body.style.setProperty("--accent-strong", hex);
+  document.body.style.setProperty(
+    "--accent-strong",
+    ACCENT_PAIRS[hex] || lighten(hex, 45)
+  );
   // derive a darker accent-deep for gradients
   document.body.style.setProperty("--accent-deep", shade(hex, -35));
   document.querySelectorAll(".swatch").forEach((s) => {
     s.classList.toggle("active", s.dataset.accent === hex);
   });
-  if (lastDashboard) renderChart(); // repaint chart accents
+  if (lastDashboard) {
+    if (activeTab === "charts") renderChart(); // repaint chart accents + heatmap band
+    renderKpiSpark("today", lastDashboard.daily30); // sparkline stroke follows accent
+    renderKpiSpark("month", lastDashboard.daily30);
+    renderKpiSpark("all", lastDashboard.daily366);
+  }
+}
+
+function lighten(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.max(0, (n >> 16) + amt));
+  const g = Math.min(255, Math.max(0, ((n >> 8) & 0xff) + amt));
+  const b = Math.min(255, Math.max(0, (n & 0xff) + amt));
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
 }
 
 function shade(hex, amt) {
@@ -152,11 +189,51 @@ function setKpi(prefix, k) {
   $(prefix + "-cost").textContent = fmtCost(k.cost);
 }
 
+/* 7-day sparkline + change vs the previous 7-day window, drawn in the
+   KPI card's corner. `days` is the 30-day series; the last 7 days paint the
+   spark, and the delta compares that block to the 7 days before it. */
+function renderKpiSpark(prefix, days) {
+  const last7 = days.slice(-7);
+  const prev7 = days.slice(-14, -7);
+  const el = $("spark-" + prefix);
+  const svgNS = "http://www.w3.org/2000/svg";
+  el.innerHTML = "";
+  const W = 56, H = 22;
+  const peak = Math.max(...last7.map((d) => d.tokens), 1);
+  const pts = last7
+    .map((d, i) => `${(i / Math.max(1, last7.length - 1)) * (W - 2) + 1},${H - 1 - (d.tokens / peak) * (H - 4)}`)
+    .join(" ");
+  const poly = document.createElementNS(svgNS, "polyline");
+  poly.setAttribute("points", pts);
+  poly.setAttribute("fill", "none");
+  poly.setAttribute("stroke", "var(--accent)");
+  poly.setAttribute("stroke-width", "1.5");
+  poly.setAttribute("stroke-linejoin", "round");
+  poly.setAttribute("stroke-linecap", "round");
+  el.append(poly);
+
+  const last = last7.reduce((s, d) => s + d.tokens, 0);
+  const prev = prev7.reduce((s, d) => s + d.tokens, 0);
+  const deltaEl = $("delta-" + prefix);
+  if (prev <= 0) {
+    deltaEl.textContent = "";
+    return;
+  }
+  const pct = ((last - prev) / prev) * 100;
+  const cls = pct >= 0 ? "up" : "down";
+  const arrow = pct >= 0 ? "↗" : "↘";
+  deltaEl.textContent = (pct >= 0 ? "+" : "") + pct.toFixed(1) + "% " + arrow;
+  deltaEl.className = "kpi-delta " + cls;
+}
+
 function renderDashboard(d) {
   lastDashboard = d;
   setKpi("today", d.today);
   setKpi("month", d.month);
   setKpi("all", d.all_time);
+  renderKpiSpark("today", d.daily30);
+  renderKpiSpark("month", d.daily30);
+  renderKpiSpark("all", d.daily366);
   renderStatus(d.status);
   renderChart();
   renderHosts(d.devices);
@@ -312,23 +389,34 @@ function renderChart() {
 /* ---------- 30-day bars ---------- */
 
 function renderBars(days, box) {
-  const W = 1000, H = 200, padL = 46, padB = 24, padT = 10;
-  const plotW = W - padL - 12, plotH = H - padT - padB;
+  const W = 1000, H = 190, padL = 40, padB = 22, padT = 12;
+  const plotW = W - padL - 14, plotH = H - padT - padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
+  const avg = days.reduce((s, d) => s + d.tokens, 0) / Math.max(1, days.length);
   const n = days.length || 1;
   const slot = plotW / n;
-  const barW = Math.max(2, Math.min(16, slot * 0.6));
+  const barW = Math.max(2, Math.min(15, slot * 0.6));
 
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
   const g = svgEl("g", {});
 
   for (let i = 0; i <= 4; i++) {
     const y = padT + plotH - (plotH * i) / 4;
-    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 12, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
-    const lab = svgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 10 });
-    lab.textContent = fmt.format(Math.round((peak * i) / 4));
+    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
+    const lab = svgEl("text", { x: padL - 7, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9.5 });
+    lab.textContent = fmtAxis((peak * i) / 4);
     g.append(lab);
   }
+
+  // 30-day mean reference line (dashed)
+  const meanY = padT + plotH - (avg / peak) * plotH;
+  g.append(svgEl("line", {
+    x1: padL, y1: meanY, x2: W - 14, y2: meanY,
+    stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
+  }));
+  const avgLab = svgEl("text", { x: W - 16, y: meanY - 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9 });
+  avgLab.textContent = "30日均 " + fmtAxis(avg);
+  g.append(avgLab);
 
   days.forEach((d, i) => {
     const h = Math.max(1, (d.tokens / peak) * plotH);
@@ -363,9 +451,10 @@ function renderBars(days, box) {
 /* ---------- 30-day line / area ---------- */
 
 function renderLine(days, box) {
-  const W = 1000, H = 200, padL = 46, padB = 24, padT = 14;
-  const plotW = W - padL - 12, plotH = H - padT - padB;
+  const W = 1000, H = 190, padL = 40, padB = 22, padT = 16;
+  const plotW = W - padL - 14, plotH = H - padT - padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
+  const avg = days.reduce((s, d) => s + d.tokens, 0) / Math.max(1, days.length);
   const n = days.length || 1;
   const step = plotW / Math.max(1, n - 1);
 
@@ -381,11 +470,21 @@ function renderLine(days, box) {
 
   for (let i = 0; i <= 4; i++) {
     const y = padT + plotH - (plotH * i) / 4;
-    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 12, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
-    const lab = svgEl("text", { x: padL - 8, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 10 });
-    lab.textContent = fmt.format(Math.round((peak * i) / 4));
+    g.append(svgEl("line", { x1: padL, y1: y, x2: W - 14, y2: y, stroke: "rgba(255,255,255,0.07)", "stroke-width": 1 }));
+    const lab = svgEl("text", { x: padL - 7, y: y + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9.5 });
+    lab.textContent = fmtAxis((peak * i) / 4);
     g.append(lab);
   }
+
+  // 30-day mean reference line (dashed)
+  const meanY = py(avg);
+  g.append(svgEl("line", {
+    x1: padL, y1: meanY, x2: W - 14, y2: meanY,
+    stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
+  }));
+  const avgLab = svgEl("text", { x: W - 16, y: meanY - 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9 });
+  avgLab.textContent = "30日均 " + fmtAxis(avg);
+  g.append(avgLab);
 
   const areaPoly = svgEl("polygon", { points: area, fill: "url(#line-grad)", opacity: 0.35 });
   const defs = svgEl("defs", {});

@@ -33,12 +33,13 @@
   --positive: #3ecf8e;
   --danger: #ff6b6b;
 
-  /* heatmap band — per theme so faint cells stay visible on light paper */
+  /* heatmap band — derived from --accent via color-mix so the heatmap tracks
+     the picked theme color; heat-0 is the faint "no data" cell tint */
   --heat-0: rgba(255, 255, 255, 0.07);
-  --heat-1: rgba(91, 157, 255, 0.30);
-  --heat-2: rgba(91, 157, 255, 0.52);
-  --heat-3: rgba(91, 157, 255, 0.78);
-  --heat-4: rgba(34, 211, 238, 0.95);
+  --heat-1: color-mix(in srgb, var(--accent) 24%, transparent);
+  --heat-2: color-mix(in srgb, var(--accent) 45%, transparent);
+  --heat-3: color-mix(in srgb, var(--accent) 68%, transparent);
+  --heat-4: color-mix(in srgb, var(--accent-strong) 88%, var(--accent) 12%);
 
   --glass-filter: blur(28px) saturate(135%);
   --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.28);
@@ -74,12 +75,12 @@
   --positive: #0b8a4a;
   --danger: #d70015;
 
-  /* heatmap band (light theme) */
+  /* heatmap band (light theme) — same accent-driven derivation */
   --heat-0: rgba(0, 0, 0, 0.045);
-  --heat-1: rgba(0, 113, 227, 0.16);
-  --heat-2: rgba(0, 113, 227, 0.34);
-  --heat-3: rgba(0, 113, 227, 0.55);
-  --heat-4: rgba(66, 165, 245, 0.85);
+  --heat-1: color-mix(in srgb, var(--accent) 16%, transparent);
+  --heat-2: color-mix(in srgb, var(--accent) 34%, transparent);
+  --heat-3: color-mix(in srgb, var(--accent) 55%, transparent);
+  --heat-4: color-mix(in srgb, var(--accent-strong) 82%, var(--accent) 18%);
 
   --glass-filter: blur(28px) saturate(150%);
   --shadow-sm: 0 6px 18px rgba(31, 41, 55, 0.08);
@@ -196,7 +197,7 @@ body {
 /* ---------- KPI cards (compact 3-up) ---------- */
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .kpi {
-  padding: 13px 15px 12px;
+  padding: 12px 14px 11px;
   overflow: hidden;
   position: relative;
 }
@@ -206,15 +207,32 @@ body {
   background: linear-gradient(180deg, var(--surface-2), transparent);
   pointer-events: none;
 }
-.kpi-label { font-size: 11px; color: var(--muted); margin-bottom: 6px; position: relative; }
+.kpi-head {
+  display: flex; align-items: center; justify-content: space-between;
+  position: relative; margin-bottom: 6px;
+}
+.kpi-label { font-size: 11px; color: var(--muted); position: relative; margin-bottom: 0; }
+.kpi-delta {
+  position: relative; font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+  font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+  background: var(--surface-2);
+}
+.kpi-delta.up { color: var(--positive); }
+.kpi-delta.down { color: var(--danger); }
 .kpi-value {
-  font-size: 21px; font-weight: 700; line-height: 1.1; white-space: nowrap;
+  font-size: 19px; font-weight: 700; line-height: 1.1; white-space: nowrap;
   position: relative;
   background: linear-gradient(120deg, var(--ink), var(--muted));
   -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; color: var(--ink);
 }
-.kpi-sub { margin-top: 5px; font-size: 11px; color: var(--ink-2); position: relative; }
+.kpi-foot {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 6px;
+  margin-top: 4px; position: relative;
+}
+.kpi-sub { margin-top: 0; font-size: 11px; color: var(--ink-2); position: relative; }
+.kpi-spark { width: 56px; height: 22px; flex: 0 0 auto; }
+.kpi-spark svg { display: block; width: 100%; height: 100%; }
 
 /* ---------- status ---------- */
 .status { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; }
@@ -253,7 +271,9 @@ body {
 .kind.active { background: var(--accent); color: #fff; }
 
 .chart-canvas { width: 100%; }
-.chart-canvas svg { display: block; width: 100%; height: auto; }
+/* fix a floor height so bars/line don't get squashed in the 460px window:
+   the wide viewBox stretches horizontally, height:auto would crush it */
+.chart-canvas svg { display: block; width: 100%; height: 190px; }
 
 .bar { transition: opacity 0.15s ease; transform-box: fill-box; transform-origin: bottom; animation: bar-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--delay, 0ms); }
 .bar:hover { opacity: 0.75; }
