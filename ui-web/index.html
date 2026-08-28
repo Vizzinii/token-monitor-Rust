@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  tokenmon Tauri PoC — vanilla HTML/CSS/JS, zero build tools.
+  Design language (dark glass tokens, big-number type, hand-drawn SVG charts)
+  adapted from token-monitor (github.com/Javis603/token-monitor, MIT).
+-->
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tokenmon</title>
+  <link rel="stylesheet" href="tokens.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">tokenmon</span>
+        <span class="brand-tag">Tauri PoC</span>
+      </div>
+      <div class="topbar-right">
+        <button id="scan-btn" class="btn">立即扫描</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi glass">
+        <div class="kpi-label">今日 · Today</div>
+        <div class="kpi-value mono"><span id="today-tokens">–</span></div>
+        <div class="kpi-sub"><span id="today-cost">–</span> · <span id="today-clients">–</span> 客户端</div>
+      </div>
+      <div class="kpi glass">
+        <div class="kpi-label">本月 · Month</div>
+        <div class="kpi-value mono"><span id="month-tokens">–</span></div>
+        <div class="kpi-sub"><span id="month-cost">–</span> · <span id="month-clients">–</span> 客户端</div>
+      </div>
+      <div class="kpi glass">
+        <div class="kpi-label">全部 · All time</div>
+        <div class="kpi-value mono"><span id="all-tokens">–</span></div>
+        <div class="kpi-sub"><span id="all-cost">–</span> · <span id="all-clients">–</span> 客户端</div>
+      </div>
+    </section>
+
+    <section class="status glass">
+      <span id="status-text" class="status-text">启动首扫中…</span>
+      <span id="next-scan" class="status-next mono"></span>
+    </section>
+
+    <section class="charts glass">
+      <div class="chart-block">
+        <h2 class="chart-title">近 30 天 · tokens</h2>
+        <div id="bars" class="chart-canvas"></div>
+      </div>
+      <div class="chart-block">
+        <h2 class="chart-title">近一年 · 热力</h2>
+        <div id="heatmap" class="chart-canvas"></div>
+      </div>
+    </section>
+
+    <section class="devices glass">
+      <h2 class="chart-title">主机</h2>
+      <div id="hosts" class="hosts"></div>
+    </section>
+  </div>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+
+  <!-- window.__TAURI__ injected by the Tauri runtime (withGlobalTauri) -->
+  <script src="app.js"></script>
+</body>
+</html>

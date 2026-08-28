@@ -1,0 +1,160 @@
+//! Tauri command surface: the web frontend polls `refresh_dashboard` and the
+//! Rust side does everything else (scan → persist → aggregate → trend). DTOs
+//! keep the wire format stable independently of the data-layer structs.
+//!
+//! Design tokens and SVG geometry follow token-monitor (github.com/Javis603/
+//! token-monitor, MIT) — see ui-web/ file headers for attribution.
+
+use chrono::Datelike;
+use tokenmon::aggregate::DeviceRow;
+use tokenmon::chart::TrendData;
+use tokenmon::config;
+use tokenmon::fleet;
+
+#[derive(Debug, serde::Serialize)]
+struct KpiView {
+    tokens: i64,
+    cost: f64,
+    clients: usize,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct DayView {
+    date: String,
+    tokens: i64,
+    cost: f64,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct DeviceView {
+    id: String,
+    hostname: String,
+    updated_at: String,
+    expired: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct DashboardView {
+    today: KpiView,
+    month: KpiView,
+    all_time: KpiView,
+    status: String,
+    daily30: Vec<DayView>,
+    daily366: Vec<DayView>,
+    devices: Vec<DeviceView>,
+}
+
+fn kpi_view(period: &tokenmon::record::Period) -> KpiView {
+    KpiView {
+        tokens: period.total_tokens,
+        cost: period.cost_usd,
+        clients: period.clients.len(),
+    }
+}
+
+fn day_views(series: &TrendData) -> Vec<DayView> {
+    series
+        .slots
+        .iter()
+        .map(|(date, total)| DayView {
+            date: format!(
+                "{:04}-{:02}-{:02}",
+                date.year(),
+                date.month(),
+                date.day()
+            ),
+            tokens: total.tokens,
+            cost: total.cost,
+        })
+        .collect()
+}
+
+fn device_views(devices: &[DeviceRow]) -> Vec<DeviceView> {
+    devices
+        .iter()
+        .map(|row| DeviceView {
+            id: row.device_id.clone(),
+            hostname: row.hostname.clone(),
+            updated_at: row.updated_at.clone(),
+            expired: row.today_expired && row.month_expired,
+        })
+        .collect()
+}
+
+/// Full dashboard payload after one fresh scan pass. The frontend polls this
+/// every 60 s and on the manual refresh button; the status line mirrors the
+/// TUI/egui wording so behavior stays identical across frontends.
+#[tauri::command]
+fn refresh_dashboard() -> Result<DashboardView, String> {
+    let cfg = config::load(None, None);
+    let (aggregate, status) = fleet::scan_pass(&cfg)?;
+    let today = chrono::Local::now().date_naive();
+    let daily30 = day_views(&TrendData::collect(&aggregate.fleet_daily, 30, today));
+    let daily366 = day_views(&TrendData::collect(&aggregate.fleet_daily, 366, today));
+    Ok(DashboardView {
+        today: kpi_view(&aggregate.totals.today),
+        month: kpi_view(&aggregate.totals.month),
+        all_time: kpi_view(&aggregate.totals.all_time),
+        status,
+        daily30,
+        daily366,
+        devices: device_views(&aggregate.devices),
+    })
+}
+
+fn build_app() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::<tauri::Wry>::default().invoke_handler(tauri::generate_handler![refresh_dashboard])
+}
+
+pub fn run() {
+    build_app()
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+    use std::collections::BTreeMap;
+    use tokenmon::aggregate::Aggregate;
+
+    fn sample_aggregate() -> Aggregate {
+        use tokenmon::record::Period;
+        let mut period = Period::default();
+        period.total_tokens = 1_000_000;
+        period.cost_usd = 12.34;
+        period.clients.insert("claude".into(), 600_000);
+        period.clients.insert("codex".into(), 400_000);
+        let mut daily = BTreeMap::new();
+        let mut day = tokenmon::record::DayTotal::default();
+        day.tokens = 50_000;
+        day.cost = 0.6;
+        daily.insert("2026-08-28".to_string(), day);
+        Aggregate {
+            totals: tokenmon::aggregate::FleetPeriods {
+                today: period.clone(),
+                month: period.clone(),
+                all_time: period,
+            },
+            fleet_daily: daily,
+            devices: vec![],
+        }
+    }
+
+    #[test]
+    fn kpi_view_reports_tokens_cost_and_client_count() {
+        let view = kpi_view(&sample_aggregate().totals.today);
+        assert_eq!(view.tokens, 1_000_000);
+        assert_eq!(view.cost, 12.34);
+        assert_eq!(view.clients, 2);
+    }
+
+    #[test]
+    fn day_views_render_iso_dates() {
+        let agg = sample_aggregate();
+        let series = TrendData::collect(&agg.fleet_daily, 30, NaiveDate::from_ymd_opt(2026, 8, 28).unwrap());
+        let views = day_views(&series);
+        assert!(views.iter().any(|d| d.date == "2026-08-28"));
+    }
+}

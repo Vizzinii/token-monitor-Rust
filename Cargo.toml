@@ -18,5 +18,8 @@ egui_extras = "0.36.1"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
+[workspace]
+members = ["src-tauri"]
+
 [profile.dev]
 # keep default debug profile

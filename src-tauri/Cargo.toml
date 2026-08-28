@@ -1,0 +1,19 @@
+[package]
+name = "tokenmon-tauri"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri 2 shell for tokenmon: WEB frontend over the Rust data pipeline"
+
+[lib]
+name = "tokenmon_tauri_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+tokenmon = { path = ".." }
