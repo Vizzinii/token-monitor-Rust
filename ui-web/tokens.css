@@ -279,9 +279,11 @@ body {
 .kind:hover { color: var(--ink-2); }
 .kind.active { background: var(--accent); color: #fff; }
 
-.chart-canvas { width: 100%; }
+.chart-canvas { width: 100%; min-height: 190px; }
 /* viewBox is laid out 1:1 with the container (renderChart measures clientWidth),
-   so height comes from the viewBox H and nothing stretches with the window */
+   so height comes from the viewBox H and nothing stretches with the window.
+   min-height pins the tallest layout (bars/line, H=190) so switching to the
+   shorter heatmap doesn't collapse the panel and make content below jump. */
 .chart-canvas svg { display: block; width: 100%; height: auto; }
 
 .bar { transition: opacity 0.15s ease; transform-box: fill-box; transform-origin: bottom; animation: bar-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--delay, 0ms); }
