@@ -95,10 +95,15 @@ function applyAccent(hex) {
   });
   if (lastDashboard) {
     if (activeTab === "charts") renderChart(); // repaint chart accents + heatmap band
-    renderKpiSpark("today", lastDashboard.daily30); // sparkline stroke follows accent
-    renderKpiSpark("month", lastDashboard.daily30);
-    renderKpiSpark("all", lastDashboard.daily366);
+    refreshKpiSparks(); // sparkline stroke is CSS-var driven; rebuild for safety
   }
+}
+
+function refreshKpiSparks() {
+  if (!lastDashboard) return;
+  renderKpiSpark("today", lastDashboard.daily30.slice(-7));
+  const thisMonth = monthKey(lastDashboard.daily366[lastDashboard.daily366.length - 1].date);
+  renderKpiSpark("month", monthDays(lastDashboard.daily366, thisMonth));
 }
 
 function lighten(hex, amt) {
@@ -189,16 +194,18 @@ function setKpi(prefix, k) {
   $(prefix + "-cost").textContent = fmtCost(k.cost);
 }
 
-/* 7-day sparkline in the KPI card corner (`days` = the tail series to draw). */
+/* Sparkline in the KPI card corner — `days` is already the exact window to
+   draw: today card = last 7 entries of daily30; month card = this calendar
+   month's entries from daily366. Every card shows a different, real series. */
 function renderKpiSpark(prefix, days) {
-  const last7 = days.slice(-7);
   const el = $("spark-" + prefix);
+  if (!el || !days || days.length < 2) return;
   const svgNS = "http://www.w3.org/2000/svg";
   el.innerHTML = "";
   const W = 56, H = 22;
-  const peak = Math.max(...last7.map((d) => d.tokens), 1);
-  const pts = last7
-    .map((d, i) => `${(i / Math.max(1, last7.length - 1)) * (W - 2) + 1},${H - 1 - (d.tokens / peak) * (H - 4)}`)
+  const peak = Math.max(...days.map((d) => d.tokens), 1);
+  const pts = days
+    .map((d, i) => `${(i / Math.max(1, days.length - 1)) * (W - 2) + 1},${H - 1 - (d.tokens / peak) * (H - 4)}`)
     .join(" ");
   const poly = document.createElementNS(svgNS, "polyline");
   poly.setAttribute("points", pts);
@@ -256,17 +263,22 @@ function renderMonthDelta(prefix, days) {
   renderKpiDelta(prefix, ((cur - prev) / prev) * 100);
 }
 
+/** Days of `thisMonth` (e.g. "2026-08") from a year-long series. */
+function monthDays(days, key) {
+  return days.filter((d) => monthKey(d.date) === key);
+}
+
 function renderDashboard(d) {
   lastDashboard = d;
   setKpi("today", d.today);
   setKpi("month", d.month);
   setKpi("all", d.all_time);
-  renderKpiSpark("today", d.daily30);
-  renderKpiSpark("month", d.daily30);
-  renderKpiSpark("all", d.daily366);
+  // real, per-card series: today = last 7 days, month = this calendar month
+  renderKpiSpark("today", d.daily30.slice(-7));
+  const thisMonth = monthKey(d.daily366[d.daily366.length - 1].date);
+  renderKpiSpark("month", monthDays(d.daily366, thisMonth));
   renderTodayDelta("today", d.daily366);
   renderMonthDelta("month", d.daily366);
-  renderKpiDelta("all", null); // 全部时间无环比意义
   renderStatus(d.status);
   renderChart();
   renderHosts(d.devices);
