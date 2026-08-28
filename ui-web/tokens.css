@@ -26,11 +26,20 @@
   --r-lg: 16px;
   --r-md: 11px;
   --r-sm: 7px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Consolas, "Cascadia Mono", monospace;
+  --font-sans: "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "HarmonyOS Sans SC", ui-monospace, "SF Mono", Consolas, "Cascadia Mono", monospace;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* HarmonyOS Sans SC — bundled locally (ui-web/fonts) so the app never
+   depends on a system install. Each file mirrors one font-weight step. */
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Thin.ttf"); font-weight: 100; font-style: normal; }
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Light.ttf"); font-weight: 300; font-style: normal; }
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Regular.ttf"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Medium.ttf"); font-weight: 500; font-style: normal; }
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Bold.ttf"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Black.ttf"); font-weight: 900; font-style: normal; }
 
 /* hidden must win over any display set by component classes (the UA's
    [hidden]{display:none} loses to author .charts{display:flex} otherwise) */
@@ -155,7 +164,7 @@ body {
 .heat-cell:hover { opacity: 0.72; }
 @keyframes heat-in { from { opacity: 0; } }
 
-.sky-face { transition: opacity 0.12s ease; }
+.sky-group { transition: opacity 0.12s ease; }
 .sky-group:hover { opacity: 0.8; }
 
 .legend { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 10px; color: var(--muted); }
