@@ -69,7 +69,7 @@ Ok((_, store::MirrorOutcome::Failed(msg))) => format!("已更新 {now_text} · �
 | 蔷薇粉 | 3.53 | 5.51 | 5.24 | 3.71 | **两端都无解** |
 | 紫罗兰 | 4.23 | 4.59 | 6.74 | 2.88 | **两端都无解** |
 
-粉：深字暗头 3.71 不够，白字亮头 3.53 不够。紫：深字暗头 2.88 不够，白字亮头 4.23 不够。**单个字色救不了渐变**。要么按渐变中点亮度取色并把渐变范围收窄（暗头改 `color-mix(in srgb, var(--accent) 88%, #000)` 之类），要么头像改用纯色底。
+粉：深字暗头 3.71 不够，白字亮头 3.53 不够。紫：深字暗头 2.88 不够，白字亮头 4.23 不够。**单个字色救不了渐变，收窄也救不了**：暗头收到 `color-mix(in srgb, var(--accent) 88%, #000)` 后，粉配深字约 4.39、紫约 3.71，仍不过线；紫的 accent 本身离深字 4.5 线只剩 0.005 的亮度余量，要收到 ~97% 渐变就名存实亡。**真解只有一条：头像改纯色底 `var(--accent)`，字色沿用 `--accent-fg`**（粉 5.51、紫 4.59、其余更高，全部过线）；`--accent-deep` 降级为头像的 1px 描边色，不再进渐变。
 
 ### 勘误 5 —— P1-7 的改法漏了悬停换算，末列那条是误报
 
@@ -82,7 +82,22 @@ const d = days[i];
 
 - **末列是误报**：对齐之后最后一列就是「本周还没过完」（周一起到今天，后面几行留空），这正是 GitHub 热力图的样子，不是缺陷。原文的「366 = 52×7+2 → 末列只剩 2 格」只在**未对齐**的当前实现下成立，对齐后自动消失。
 
-以下为各项展开版（现象 / 根因 / 为什么现在没炸 / 改法），已含上述更正。
+---
+
+## 第三轮终审修订（合并稿复审，六处，均已对代码/实算验证）
+
+第二轮合并稿本身有六处问题，已就地改正：
+
+1. **P1-10 代码块自相矛盾**：`.host-avatar { color: var(--accent-fg) }` 与"不能用在头像"的警告并存。随第 3 条把头像底改纯色后，该行成立。
+2. **`StatusView.mirror_ok: bool` 违反原则 4**：镜像有三态（未配置 / 健康 / 失败），bool 表达不了"未配置"——填 true 是假信号，填 false 是假警报。改 `MirrorState` 枚举，`NotConfigured` 时前端不渲染 chip。
+3. **头像"收窄渐变"救不回来**（88% 时粉 4.39、紫 3.71）→ 定为纯色底，见勘误 4 的更新与 P1-10 的 CSS 片段。
+4. **P1-6 改法缺接线**：启动如何首次调度没写、`nextAt` 声明没跟着改 `null`、`refresh()` 丢了 Tauri 早退——照抄会得到永不轮询 / 双时钟并存 / 隐藏恢复后卡「刷新中…」的页面。
+5. **P1-10 亮度列四个旧值**（与同行对比度列不自洽）+ **标题「六个全部不达」与正文「五个不达标」矛盾**。
+6. **主题色定稿**：全局一个，浅色主题三个 accent 变量删除（见 P2 对应条目）。
+
+---
+
+以下为各项展开版（现象 / 根因 / 为什么现在没炸 / 改法），已含上述全部更正。
 
 ---
 
@@ -210,6 +225,7 @@ setInterval(() => { refresh(); }, REFRESH_MS);   // 不检查 btn.disabled，也
 let autoTimer = null, inFlight = false;
 
 async function refresh() {
+  if (!window.__TAURI__) return; // 浏览器直开 index.html：保留原早退（app.js:735），别丢
   if (inFlight) return;          // 关键：并发守卫
   inFlight = true;
   setScanning(true);             // 按钮文案 + 禁用
@@ -240,6 +256,19 @@ document.addEventListener("visibilitychange", () => {
     refresh().then(scheduleNext);        // 恢复可见立刻补一次
   }
 });
+```
+
+**三处接线件，漏一处本条就白修：**
+
+- `nextAt` 的声明（app.js:723 的 `let nextAt = 0`）改成 `let nextAt = null`——hidden 分支置的是 null、`tickCountdown` 判的是 `== null`，声明不改就接不住。
+- `refresh()` 保留开头的 `if (!window.__TAURI__) return;`（app.js:735，上面片段已含）——浏览器直接开 index.html 不能退化成报错刷屏。
+- 启动段整体替换 app.js:752-755，旧的 `setInterval(() => { refresh(); }, REFRESH_MS)` 必须删掉，否则新旧两个时钟并存，本条白修：
+
+```js
+if (window.__TAURI__) {
+  setInterval(tickCountdown, 1000);   // 倒计时仍是 1s 心跳，nextAt == null 时显示「已暂停」
+  refresh().then(scheduleNext);       // 首扫 → 完成后起 60s 节拍
+}
 ```
 
 **注意一个连带坑。** `tickCountdown` 每 1s 无条件跑，`left = Math.max(0, …)`，所以 `nextAt` 一旦是过去时间就永远显示「刷新中…」。窗口隐藏时若只 `clearTimeout` 而不把 `nextAt` 置空，最小化期间倒计时会永久停在「刷新中…」这个假状态上。`tickCountdown` 要跟着处理：
@@ -328,19 +357,28 @@ el.classList.toggle("ok",    text.includes("已更新"));
 **改法。** DTO 给结构化状态，前端只做 `level → class` 映射：
 
 ```rust
+enum MirrorState {
+    Ok,              // 镜像健康：写入成功或内容未变被节流（对应 Written / Unchanged）
+    Failed(String),  // 已配置但写入失败，带原因
+    NotConfigured,   // 没配 netdisk_dir —— 前端不渲染 chip，而不是伪造「正常」
+}
+
 struct StatusView {
-    level: StatusLevel,   // Ok | Warn | Error
+    level: StatusLevel,   // Ok | Warn | Error —— 主状态，互斥枚举（原则 4）
     text: String,         // 仍然给人读的那句话
     updated_at: String,
-    mirror_ok: bool,
+    mirror: MirrorState,  // 独立维度，不参与 level 的互斥；不能用 bool：「未配置」
+                          // 既不是成功也不是失败。Rust 侧枚举是现成的（MirrorOutcome，
+                          // store.rs:105-117，NotConfigured 变体都在），只是 fleet.rs:31
+                          // 的 Ok(_) 通配把它和 Unchanged 一起折进了「已更新」文本
 }
 ```
 
-这样镜像状态可以在状态行右侧做成独立的小圆点/chip，而不是塞进句子里靠红字区分。
+这样镜像状态可以在状态行右侧做成独立的小圆点/chip，而不是塞进句子里靠红字区分。三个态都由数据说话：`Failed` 显红 chip、`NotConfigured` 不渲染（没配网盘的机器不该有一盏常亮的灯）、`Ok` 不渲染或显灰点。
 
 ---
 
-### P1-10 accent 上写死白字，六种主题色全部不达 WCAG AA
+### P1-10 accent 上写死白字，六个主题色里五个不达 WCAG AA
 
 ```css
 .kind.active  { background: var(--accent); color: #fff; }   /* 11px 粗体 */
@@ -351,12 +389,12 @@ struct StatusView {
 
 | accent | 亮度 L | 白字对比度 | 判定 |
 |---|---|---|---|
-| 星辉蓝 `#5b9dff`（默认） | 0.339 | 2.72 | ✗ |
-| 苹果蓝 `#0071e3` | 0.174 | 4.70 | ✓ |
-| 翡翠绿 `#10b981` | 0.356 | 2.54 | ✗ |
-| 琥珀橙 `#f59e0b` | 0.442 | 2.15 | ✗ |
-| 蔷薇粉 `#ec4899` | 0.249 | 3.53 | ✗ |
-| 紫罗兰 `#8b5cf6` | 0.198 | 4.23 | ✗ |
+| 星辉蓝 `#5b9dff`（默认） | 0.3355 | 2.72 | ✗ |
+| 苹果蓝 `#0071e3` | 0.1736 | 4.70 | ✓ |
+| 翡翠绿 `#10b981` | 0.3640 | 2.54 | ✗ |
+| 琥珀橙 `#f59e0b` | 0.4389 | 2.15 | ✗ |
+| 蔷薇粉 `#ec4899` | 0.2477 | 3.53 | ✗ |
+| 紫罗兰 `#8b5cf6` | 0.1980 | 4.23 | ✗ |
 
 六个色里五个不达标，默认色就是其中之一。用户把主题色切成琥珀橙时最糟（2.15）。
 
@@ -380,12 +418,14 @@ document.body.style.setProperty("--accent-fg",
 
 ```css
 .kind.active { background: var(--accent); color: var(--accent-fg); }
-.host-avatar { color: var(--accent-fg); }
+/* 头像：底从 linear-gradient(var(--accent), var(--accent-deep)) 改纯色 var(--accent)，
+   字色才能共用 --accent-fg；--accent-deep 降级为 1px 描边（装饰，无对比度要求） */
+.host-avatar { background: var(--accent); border: 1px solid var(--accent-deep); color: var(--accent-fg); }
 ```
 
 结果：苹果蓝保持白字（4.70），其余五个自动切成深色。但要说准：切深字后星辉蓝 7.14、翡翠绿 7.66、琥珀橙 9.05，而**粉只有 5.51、紫只有 4.59** —— 都过线，只是没那么富余（勘误 4）。
 
-这个 `--accent-fg` **不能直接用在 `.host-avatar` 上**：那里是渐变底，粉和紫两端无解，需要单独处理（收窄渐变或改纯色底）。
+`.host-avatar` 的前提是**底色从渐变改纯色**（见上面 CSS）：渐变底下粉和紫两端无解，收窄也救不回来（88% 时粉 4.39、紫 3.71，勘误 4）；改成纯色 `var(--accent)` 后，字色直接共用 `--accent-fg`，六个色全部过线（最差紫 4.59）。
 
 ---
 
@@ -530,7 +570,7 @@ new ResizeObserver((entries) => {
 ## P2（打磨）
 
 - **主题闪烁**：`applyTheme()` 要等 `app.js` 执行才跑，透明窗口首帧是暗色再跳浅色。`<head>` 里内联三行先写 `document.documentElement.dataset.theme`。
-- **用户选过的主题色会永久覆盖浅色主题自带的蓝色，浅色主题的 `#0071e3` 从没生效过。** `initTheme()` 无条件调用 `applyAccent(localStorage.getItem(ACCENT_KEY) || DEFAULT_ACCENT)`，而 `applyAccent` 写的是 **body 上的行内样式**，行内样式压过任何样式表规则 —— 于是 `[data-theme="light"] { --accent: #0071e3 }` 永远被 `#5b9dff`（或用户上次选的色）盖掉。切换主题也不会重新推导，因为 `applyTheme()` 不调 `applyAccent()`。修对比度时顺带定一下语义：主题色是**全局一个**（那浅色主题那三个 accent 变量就该删掉或注明是死值），还是**跟随深浅主题各存一份**（那就要存两套并在切主题时重新应用）。
+- **用户选过的主题色会永久覆盖浅色主题自带的蓝色，浅色主题的 `#0071e3` 从没生效过。** `initTheme()` 无条件调用 `applyAccent(localStorage.getItem(ACCENT_KEY) || DEFAULT_ACCENT)`，而 `applyAccent` 写的是 **body 上的行内样式**，行内样式压过任何样式表规则 —— 于是 `[data-theme="light"] { --accent: #0071e3 }` 永远被 `#5b9dff`（或用户上次选的色）盖掉。切换主题也不会重新推导，因为 `applyTheme()` 不调 `applyAccent()`。**已定（第三轮终审）：全局一个。** 理由：单一事实来源（原则 3）——accent 只有一个值、一份存储、一次亮度计算；浅色下偏淡的补点在 heat 浓度层（tokens.css:88-91 本来就单独调过），不必为此引入双份 accent；将来真要跟随主题，拆 `.dark/.light` 两个 key、`applyTheme()` 里调一次 `applyAccent()` 即可，局部改动。落地：`[data-theme="light"]` 里的 `--accent / --accent-strong / --accent-deep` 三行删掉（tokens.css:79-81），`:root` 的三个注释改为「applyAccent 运行前的首帧默认值」；`applyTheme()` 不需要调 `applyAccent()`。
 - **缺 `color-scheme`**：`:root { color-scheme: dark }` / `[data-theme=light] { color-scheme: light }`，否则 UA 控件与滚动条在暗色主题下仍是亮色样式。
 - **无障碍**：无 `:focus-visible` 样式（依赖 UA 默认 outline）、tab 无 `role="tab"` / `aria-selected`、图标按钮只有 `title` 没有 `aria-label`。
 - **第三张 KPI 卡不对称**：「全部」没有 sparkline 也没有 delta，脚部只有成本，跟前两张视觉重量不一致。
@@ -568,5 +608,5 @@ new ResizeObserver((entries) => {
 2. **扫描调度器一次性改造**（并发概率修正后升为 P0）：加 in-flight 守卫、改递归 `setTimeout`、顺带把「扫描中…」的反馈做掉；记得一并处理手动扫描重置倒计时、以及隐藏时倒计时卡在「刷新中…」的假状态。
 3. **状态结构化** —— 根治绿色「镜像失败」，顺带让镜像状态能独立成块。
 4. **对比度** —— 默认蓝自己就不达标，改动小收益大；头像那两个无解的色单独处理。
-5. **其余打磨**：KPI 大数字、热力图标签（记得同步命中测试）、模型表、字体栈注释、CSP、主题色与浅色主题的关系。
+5. **其余打磨**：KPI 大数字、热力图标签（记得同步命中测试）、模型表、字体栈注释、CSP、主题色定稿落地（全局一个：删浅色主题的三个 accent 变量，见 P2）。
 6. **「按客户端」二选一**：补的话先加后端字段（且别带成本列），不补就从 DTO 删掉。
