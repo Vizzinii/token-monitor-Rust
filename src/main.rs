@@ -114,7 +114,7 @@ fn main() -> ExitCode {
         Ok(args) => match args.subcommand.as_str() {
             "collect" => run_collect(&args),
             "gui" => run_gui(&args, false),
-            "dev-gui" => run_dev_gui(&args, false),
+            "egui" => run_egui(&args, false),
             "tui" => run_tui(&args, false),
             "pricing" => run_pricing(),
             other => {
@@ -327,26 +327,7 @@ fn run_pricing() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Temporary development entry for the new Slint GUI (session 1 skeleton);
-/// removed once the Slint UI replaces the eframe GUI (milestone B5).
-fn run_dev_gui(args: &Args, double_clicked: bool) -> ExitCode {
-    if !single_instance_guard() {
-        report_launch_error(
-            "another tokenmon instance is already running; this launch exits (see the existing window)",
-            double_clicked,
-        );
-        return ExitCode::SUCCESS;
-    }
-    let cfg = config::load(args.clients.clone(), args.since.clone());
-    match slint_ui::run(cfg, args.interval_secs) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            report_launch_error(&message, double_clicked);
-            ExitCode::FAILURE
-        }
-    }
-}
-
+/// Default GUI: the Slint frontend (double-click and `gui` both land here).
 fn run_gui(args: &Args, double_clicked: bool) -> ExitCode {
     if !single_instance_guard() {
         report_launch_error(
@@ -357,7 +338,27 @@ fn run_gui(args: &Args, double_clicked: bool) -> ExitCode {
     }
     let cfg = config::load(args.clients.clone(), args.since.clone());
     print_pricing_source(&cfg);
-    match gui::run(cfg, args.interval_secs) {
+    match slint_ui::run(cfg, args.interval_secs) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            report_launch_error(&message, double_clicked);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Legacy eframe frontend, kept as a hidden fallback (`tokenmon egui`).
+fn run_egui(args: &Args, double_clicked: bool) -> ExitCode {
+    if !single_instance_guard() {
+        report_launch_error(
+            "another tokenmon instance is already running; this launch exits (see the existing window)",
+            double_clicked,
+        );
+        return ExitCode::SUCCESS;
+    }
+    let cfg = config::load(args.clients.clone(), args.since.clone());
+    print_pricing_source(&cfg);
+    match gui::run_egui_gui(cfg, args.interval_secs) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             report_launch_error(&message, double_clicked);

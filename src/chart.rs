@@ -209,15 +209,17 @@ fn paint_axis(painter: &egui::Painter, rect: Rect, dark: bool, slots: &[(NaiveDa
 // ------------------------------------------------------------ heatmap/3d
 
 /// A calendar-aligned cell of the GitHub-style grid: whole weeks starting
-/// Sunday, so rows always fall on the same weekday.
-struct GridCell<'a> {
-    col: usize,
-    row: usize,
-    date: NaiveDate,
-    day: &'a DayTotal,
+/// Sunday, so rows always fall on the same weekday. Owned data so callers
+/// outside this module (the Slint frontend) can hold the grid.
+#[derive(Debug, Clone)]
+pub(crate) struct GridCell {
+    pub col: usize,
+    pub row: usize,
+    pub date: NaiveDate,
+    pub day: DayTotal,
 }
 
-fn build_grid(data: &TrendData) -> (Vec<GridCell<'_>>, usize) {
+pub(crate) fn build_grid(data: &TrendData) -> (Vec<GridCell>, usize) {
     let Some(first_date) = data.slots.first().map(|(d, _)| *d) else {
         return (Vec::new(), 0);
     };
@@ -226,7 +228,7 @@ fn build_grid(data: &TrendData) -> (Vec<GridCell<'_>>, usize) {
     let start = first_date - ChronoDuration::days(back);
     let len = (data.slots.last().map(|(d, _)| *d).unwrap_or(start) - start).num_days() as usize + 1;
     let weeks = len.div_ceil(7).max(1);
-    let cells: Vec<GridCell<'_>> = (0..len)
+    let cells: Vec<GridCell> = (0..len)
         .filter_map(|i| {
             // `start` is already rewound to Sunday, so i maps directly onto
             // the col/row grid.
@@ -235,7 +237,7 @@ fn build_grid(data: &TrendData) -> (Vec<GridCell<'_>>, usize) {
                 col: i / 7,
                 row: i % 7,
                 date,
-                day,
+                day: day.clone(),
             })
         })
         .collect();
@@ -278,7 +280,7 @@ fn draw_heatmap(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
         if resp.hovered()
             && resp.hover_pos().is_some_and(|p| cell_rect.contains(p))
         {
-            show_day_tooltip(ui, &c.date, c.day, resp.hover_pos(), rect, dark);
+            show_day_tooltip(ui, &c.date, &c.day, resp.hover_pos(), rect, dark);
         }
     }
 }
@@ -306,7 +308,7 @@ fn draw_skyline(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
     let origin = Pos2::new(rect.left() + 12.0 + rows * tw * 0.5, rect.top() + 22.0 + max_h);
 
     // Paint farthest layers first (smallest col+row are deepest back-left).
-    let mut order: Vec<&GridCell<'_>> = cells.iter().collect();
+    let mut order: Vec<&GridCell> = cells.iter().collect();
     order.sort_by_key(|c| c.col + c.row);
 
     let hw = tw * 0.5;
@@ -314,7 +316,7 @@ fn draw_skyline(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
     let mut hit: Option<(Pos2, NaiveDate, &DayTotal)> = None;
 
     for c in order {
-        let day = c.day;
+        let day = &c.day;
         let h = if day.tokens > 0 {
             1.5 + day.tokens as f32 / data.peak as f32 * max_h
         } else {
@@ -351,7 +353,7 @@ fn draw_skyline(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
         let bbox = Rect::from_min_max(Pos2::new(cx - hw, cy - hh), Pos2::new(cx + hw, cy + hh + h));
         if resp.hovered() && resp.hover_pos().is_some_and(|p| bbox.contains(p)) {
             // Later cells win: they sit in front of anything they overlap.
-            hit = Some((resp.hover_pos().unwrap(), c.date, c.day));
+            hit = Some((resp.hover_pos().unwrap(), c.date, &c.day));
         }
     }
 
@@ -363,7 +365,7 @@ fn draw_skyline(ui: &mut egui::Ui, data: &TrendData, dark: bool) {
 // ---------------------------------------------------------------- helpers
 
 /// Usage share → 5-step GitHub-like bucket (0 = empty day).
-fn heat_level(tokens: i64, peak: i64) -> u8 {
+pub(crate) fn heat_level(tokens: i64, peak: i64) -> u8 {
     if tokens <= 0 || peak <= 0 {
         0
     } else {

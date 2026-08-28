@@ -9,21 +9,16 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui_extras::{Column, TableBuilder};
 
-use crate::aggregate::{aggregate_records, Aggregate, DeviceRow, FleetPeriods};
+use crate::aggregate::{Aggregate, DeviceRow, FleetPeriods};
 use crate::chart::{self, ChartKind};
 use crate::config::Config;
+use crate::fleet::{self, ScanPayload};
 use crate::format::{accent, age_str, fmt_tokens, hairline, hover_wash, ERROR_RED};
 use crate::record::Period;
-use crate::scan::collect_device_record;
-use crate::store;
 
 /// Storage keys for persisted preferences.
 const THEME_KEY: &str = "theme_dark";
 const CHART_KEY: &str = "chart_kind";
-
-/// One finished scan pass: the aggregate to render plus a status line, or
-/// the failure text (the previous aggregate stays on screen).
-type ScanPayload = Result<(Aggregate, String), String>;
 
 /// App background, shared by the theme function and the panel frames so the
 /// docked bars and the central area stay seamless in both themes.
@@ -156,11 +151,11 @@ impl GuiApp {
         let cfg = self.cfg.clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(ScanMsg::Done(run_scan_pass(&cfg)));
+            let _ = tx.send(ScanMsg::Done(fleet::scan_pass(&cfg)));
         });
     }
 
-    /// Applies one finished scan result (unit-testable without a UI).
+    /// One finished scan result (unit-testable without a UI).
     fn apply_scan_result(&mut self, payload: ScanPayload) {
         self.scanning = false;
         self.next_scan_at = Instant::now() + self.interval;
@@ -506,34 +501,6 @@ fn right_aligned(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// One scan pass on a worker thread: scan, persist, read both dirs (local +
-/// mirror), aggregate. Mirrors the TUI's refresh semantics: a scan failure
-/// keeps the previous aggregate and surfaces in the status line.
-fn run_scan_pass(cfg: &Config) -> ScanPayload {
-    let rt = match tokio::runtime::Runtime::new() {
-        Ok(rt) => rt,
-        Err(err) => return Err(format!("tokio 运行时: {err}")),
-    };
-    let record = match rt.block_on(collect_device_record(cfg)) {
-        Ok(record) => record,
-        Err(err) => return Err(format!("扫描失败: {err}")),
-    };
-    let now_text = chrono::Local::now().format("%H:%M:%S").to_string();
-    let status = match store::persist(&record, &cfg.data_dir, cfg.netdisk_dir.as_deref()) {
-        Ok((_, store::MirrorOutcome::Written)) => format!("已更新 {now_text} · 已镜像"),
-        Ok((_, store::MirrorOutcome::Failed(msg))) => format!("已更新 {now_text} · 镜像失败: {msg}"),
-        Ok(_) => format!("已更新 {now_text}"),
-        Err(err) => format!("扫描成功，写入失败: {err}"),
-    };
-    let mut dirs: Vec<&std::path::Path> = vec![cfg.data_dir.as_path()];
-    if let Some(netdisk) = cfg.netdisk_dir.as_deref() {
-        dirs.push(netdisk);
-    }
-    let records = store::read_device_files_from(&dirs);
-    let aggregate = aggregate_records(&records, chrono::Utc::now().timestamp_millis());
-    Ok((aggregate, status))
-}
-
 fn fleet_period(totals: &FleetPeriods, period: PeriodKey) -> &Period {
     match period {
         PeriodKey::Today => &totals.today,
@@ -654,8 +621,9 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Opens the egui window and runs until it is closed.
-pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
+/// Opens the egui window and runs until it is closed. Kept as the legacy
+/// fallback UI behind the hidden `egui` subcommand (Slint GUI is the default).
+pub fn run_egui_gui(cfg: Config, interval_secs: u64) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1024.0, 700.0])
@@ -686,6 +654,7 @@ pub fn run(cfg: Config, interval_secs: u64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aggregate::aggregate_records;
     use crate::record::{DeviceRecord, PeriodWindows, Window, SCHEMA_VERSION};
 
     const NOW_MS: i64 = 1_787_652_000_000;

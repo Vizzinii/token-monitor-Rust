@@ -1,12 +1,1013 @@
-// tokenmon Slint GUI — session 1 (B0) skeleton: an empty window.
-// Theme tokens, layout, and data bindings land in later sessions (B1a+).
-// Note: on Window, `width`/`height` pin a fixed size, so the initial size is
-// expressed via `preferred-*` and the resize floor via `min-*` (per the Slint
-// 1.14 builtin docs).
+// tokenmon Slint GUI — 会话 2（B1a）设计 token + 会话 4/5/6（B1c/B3）完整界面。
+// 色值权威源：tokenmon-pretty/preview/styles.css（只读参考）。
+// 说明：
+//  - Window 上 width/height 会钉死窗口尺寸，初始尺寸走 preferred-*、缩放下限走 min-*（Slint 1.14 语义）；
+//  - 中文缺字 / 数字等宽：femtovg 渲染器不吃系统字体回退，用 import 声明字体——编译期校验存在、
+//    运行期由编译器生成的内置调用 register_font_from_path 注册（与附录 D 做法等价，无需手写 Rust）；
+//  - 图表几何在 Rust 预计算（chart.rs 共享数据），颜色用 Theme 里的查表函数，深浅切换即时生效；
+//  - 导出的属性/结构体字段/回调一律单一小写词，规避 kebab→Rust 标识符转换的坑。
+
+import "C:/Windows/Fonts/msyh.ttc";
+import "C:/Windows/Fonts/consola.ttf";
+import { AboutSlint } from "std-widgets.slint";
+
+export global Theme {
+    // 深浅驱动开关（gui-state.json 持久化由 Rust 侧完成）
+    in-out property <bool> dark;
+
+    // ── 纸色三档（--paper/--paper-2/--paper-3；深色为炭底反色） ──
+    in-out property <color> paper: dark ? #16161c : #ffffff;
+    in-out property <color> paper2: dark ? #1e1e26 : #fbfbfb;
+    in-out property <color> paper3: dark ? #262631 : #f6f6f7;
+    // 窗口底色（styles.css body 背景 #f3f3f5，非 :root 变量，补充 token）
+    in-out property <color> frame: dark ? #101015 : #f3f3f5;
+
+    // ── 墨色四档（--ink ~ --ink-4；深色反转为白墨阶） ──
+    in-out property <color> ink: dark ? #f2f2f6 : #0a0a0a;
+    in-out property <color> ink2: dark ? #c9c9d2 : #3a3a3a;
+    in-out property <color> ink3: dark ? #8e8e99 : #6b6b6b;
+    in-out property <color> ink4: dark ? #61616c : #9a9a9a;
+
+    // 发丝线（--hairline）
+    in-out property <color> hairline: dark ? #2c2c37 : #e7e7ea;
+
+    // ── 信号蓝（--accent/--accent-deep/--accent-soft；深色保持色相、提亮明度） ──
+    in-out property <color> accent: dark ? #5a66ff : #2e3bf0;
+    in-out property <color> accentdeep: dark ? #3d49e8 : #1d2bd1;
+    in-out property <color> accentsoft: dark ? #232950 : #eef0ff;
+
+    // 费用绿 / 图表底槽（--positive / --bar-track）
+    in-out property <color> positive: dark ? #3ecf8e : #147a4d;
+    in-out property <color> bartrack: dark ? #23232d : #eef0f4;
+
+    // 状态错误红（与 egui 版 ERROR_RED 一致）
+    in-out property <color> errorred: #e04343;
+
+    // ── 字体族：中文走微软雅黑；数字一律等宽（Consolas，近似 tabular-nums） ──
+    in-out property <string> fontsans: "Microsoft YaHei";
+    in-out property <string> fontmono: "Consolas";
+
+    // ── 字号阶（styles.css 实际用 11/12/13/14/18/32） ──
+    in-out property <length> fs11: 11px;
+    in-out property <length> fs12: 12px;
+    in-out property <length> fs13: 13px;
+    in-out property <length> fs14: 14px;
+    in-out property <length> fs18: 18px;
+    in-out property <length> fs32: 32px;
+
+    // ── 圆角档（4/8/14/18 为主刻度；10 为按钮、999 为胶囊补全） ──
+    in-out property <length> r4: 4px;
+    in-out property <length> r8: 8px;
+    in-out property <length> r10: 10px;
+    in-out property <length> r14: 14px;
+    in-out property <length> r18: 18px;
+    in-out property <length> rpill: 999px;
+
+    // ── 图表热力色阶：GitHub 式五档（0=空），系数对齐 chart.rs egui 版 ──
+    public pure function heatcolor(level: int) -> color {
+        if (level <= 0) { return dark ? #23232d : #eef0f4; }
+        if (dark) {
+            if (level == 1) { return #222761; }
+            if (level == 2) { return #383f9e; }
+            if (level == 3) { return #4a54d1; }
+            return #5a66ff;
+        }
+        if (level == 1) { return #11165b; }
+        if (level == 2) { return #1c2595; }
+        if (level == 3) { return #2630c5; }
+        return #2e3bf0;
+    }
+
+    // 天际线三面明暗：顶面 ×1.0、左面 ×0.72、右面 ×0.5（对齐 egui sky 的受光方向）
+    public pure function facecolor(level: int, face: int) -> color {
+        if (dark) {
+            if (level <= 0) {
+                if (face == 1) { return #202028; }
+                if (face == 2) { return #17171c; }
+                return #101014;
+            }
+            if (level == 1) {
+                if (face == 1) { return #222761; }
+                if (face == 2) { return #181c45; }
+                return #111330;
+            }
+            if (level == 2) {
+                if (face == 1) { return #383f9e; }
+                if (face == 2) { return #282d71; }
+                return #1c1f4f;
+            }
+            if (level == 3) {
+                if (face == 1) { return #4a54d1; }
+                if (face == 2) { return #353c96; }
+                return #252a68;
+            }
+            if (face == 1) { return #5a66ff; }
+            if (face == 2) { return #4049b7; }
+            return #2d337f;
+        }
+        if (level <= 0) {
+            if (face == 1) { return #ececf0; }
+            if (face == 2) { return #a9a9ac; }
+            return #767678;
+        }
+        if (level == 1) {
+            if (face == 1) { return #11165b; }
+            if (face == 2) { return #0c0f41; }
+            return #080b2d;
+        }
+        if (level == 2) {
+            if (face == 1) { return #1c2595; }
+            if (face == 2) { return #141a6b; }
+            return #0e124a;
+        }
+        if (level == 3) {
+            if (face == 1) { return #2630c5; }
+            if (face == 2) { return #1b228d; }
+            return #131862;
+        }
+        if (face == 1) { return #2e3bf0; }
+        if (face == 2) { return #212aac; }
+        return #171d78;
+    }
+}
+
+// ── 数据模型（字段名单词，规避标识符转换） ──
+export struct BarElem {
+    slot: float,      // 0..1 水平锚点（柱=槽位中心；折线=点位置）
+    fraction: float,  // 0..1 高度占比（按峰值归一）
+    date: string,
+    label: string,    // 首末日的 MM-DD，其余空
+    tokens: string,   // 千分位
+    cost: string,     // $两位
+    peak: bool,
+}
+export struct CellElem {
+    x: float, y: float,  // 列(周)/行(周日=0)
+    level: int,          // 0..4
+    month: string,       // 月份标签（每月首个周日列），其余空
+    date: string,
+    tokens: string,
+    cost: string,
+}
+export struct TowerElem {
+    top: string, left: string, right: string,  // svg path 命令（viewbox 坐标）
+    bx: float, by: float, bw: float, bh: float, // 命中包围盒（viewbox 坐标）
+    level: int,
+    ground: bool,
+    date: string,
+    tokens: string,
+    cost: string,
+}
+export struct HostRow {
+    name: string,
+    tokens: string,
+    cost: string,
+    age: string,
+    expired: bool,
+}
+export struct KeyRow {
+    key: string,
+    tokens: string,
+    cost: string,
+    share: string,
+}
+
+// ── 可复用小组件 ──
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 28px;
+    min-width: 52px;
+    border-radius: Theme.r8;
+    border-width: 1px;
+    border-color: active ? transparent : Theme.hairline;
+    background: active ? Theme.accentsoft : Theme.paper;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            font-size: Theme.fs13;
+            font-weight: active ? 500 : 400;
+            color: active ? Theme.accentdeep : Theme.ink3;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component GhostBtn inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 30px;
+    min-width: 56px;
+    border-radius: Theme.r10;
+    border-width: 1px;
+    border-color: Theme.hairline;
+    background: ta.has-hover ? Theme.paper3 : Theme.paper;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.text;
+            font-size: Theme.fs13;
+            color: Theme.ink2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component PrimaryBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled;
+    callback clicked;
+    height: 30px;
+    min-width: 76px;
+    border-radius: Theme.r10;
+    background: Theme.accent;
+    opacity: enabled ? 1.0 : 0.45;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.text;
+            font-size: Theme.fs13;
+            font-weight: 500;
+            color: white;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component KpiCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> cost;
+    in property <bool> highlight;
+    border-radius: Theme.r18;
+    border-width: highlight ? 0px : 1px;
+    border-color: Theme.hairline;
+    background: highlight ? Theme.accentsoft : Theme.paper;
+    VerticalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        padding-top: 18px;
+        padding-bottom: 18px;
+        alignment: start;
+        Text { text: root.label; font-size: Theme.fs12; color: Theme.ink3; }
+        Text {
+            text: root.value;
+            font-size: Theme.fs32;
+            font-weight: 600;
+            color: Theme.ink;
+            font-family: Theme.fontmono;
+            overflow: elide;
+        }
+        Text { text: root.cost; font-size: Theme.fs13; color: Theme.positive; font-family: Theme.fontmono; }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "tokenmon";
     preferred-width: 1120px;
     preferred-height: 720px;
     min-width: 960px;
     min-height: 640px;
+    background: Theme.frame;
+    default-font-family: "Microsoft YaHei";
+
+    // ── 状态属性（Rust 侧驱动） ──
+    in-out property <string> metatext;
+    in-out property <bool> hasdata;
+    in-out property <string> kpitodaytokens;
+    in-out property <string> kpitodaycost;
+    in-out property <string> kpimonthtokens;
+    in-out property <string> kpimonthcost;
+    in-out property <string> kpialltokens;
+    in-out property <string> kpiallcost;
+    in-out property <string> statustext;
+    in-out property <bool> statuserror;
+    in-out property <int> nextscanin;
+    in-out property <bool> scanning;
+    in-out property <int> view;       // 0 主机 1 按客户端 2 按模型
+    in-out property <int> scope;      // 0 今天 1 本月 2 全部
+    in-out property <int> chartkind;  // 0 柱状 1 折线 2 热力图 3 天际线
+    in-out property <bool> chartempty;
+    in-out property <[BarElem]> barsmodel;
+    in-out property <[CellElem]> cellsmodel;
+    in-out property <[TowerElem]> towersmodel;
+    in-out property <[HostRow]> hostsmodel;
+    in-out property <[KeyRow]> keysmodel;
+    in-out property <int> gridcols;    // 热力图周数（列数）
+    in-out property <string> linepath; // 折线 svg 命令（viewbox 1000×100）
+    in-out property <float> skyvbw;    // 天际线 viewbox 宽
+    in-out property <float> skyvbh;    // 天际线 viewbox 高
+    in-out property <bool> tipvisible;
+    in-out property <string> tipdate;
+    in-out property <string> tiptokens;
+    in-out property <string> tipcost;
+    in-out property <length> tipx;
+    in-out property <length> tipy;
+    in-out property <bool> aboutopen;
+
+    // ── 回调 ──
+    callback scannow();
+    callback toggletheme();
+    callback chartkindchanged(int);
+    callback tablefilterchanged();
+
+    VerticalLayout {
+        padding: 24px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        // ── 顶栏：品牌 + 元信息 + 主题/扫描/关于 ──
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: Theme.r8;
+                background: Theme.accent;
+                Text {
+                    text: "T";
+                    color: white;
+                    font-size: Theme.fs13;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: "tokenmon";
+                font-size: Theme.fs18;
+                font-weight: 600;
+                color: Theme.ink;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: 28px;
+                min-width: 120px;
+                border-radius: Theme.rpill;
+                border-width: 1px;
+                border-color: Theme.hairline;
+                background: Theme.paper;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+                    Text {
+                        text: root.metatext;
+                        font-size: Theme.fs12;
+                        color: Theme.ink2;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+
+            GhostBtn {
+                text: root.aboutopen ? "关于" : "关于";
+                clicked => { root.aboutopen = true; }
+            }
+            GhostBtn {
+                text: Theme.dark ? "浅色" : "深色";
+                clicked => {
+                    Theme.dark = !Theme.dark;
+                    root.toggletheme();
+                }
+            }
+            PrimaryBtn {
+                text: root.scanning ? "扫描中…" : "立即扫描";
+                enabled: !root.scanning;
+                clicked => { root.scannow(); }
+            }
+        }
+
+        // ── KPI 三卡（今天高亮） ──
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 0;
+            KpiCard {
+                horizontal-stretch: 1;
+                highlight: true;
+                label: "今天";
+                value: root.kpitodaytokens;
+                cost: root.kpitodaycost;
+            }
+            KpiCard {
+                horizontal-stretch: 1;
+                label: "本月";
+                value: root.kpimonthtokens;
+                cost: root.kpimonthcost;
+            }
+            KpiCard {
+                horizontal-stretch: 1;
+                label: "全部";
+                value: root.kpialltokens;
+                cost: root.kpiallcost;
+            }
+        }
+
+        // ── 每日趋势卡 ──
+        Rectangle {
+            vertical-stretch: 0;
+            background: Theme.paper2;
+            border-radius: Theme.r14;
+            border-width: 1px;
+            border-color: Theme.hairline;
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 16px;
+                padding-bottom: 14px;
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "每日趋势";
+                            font-size: Theme.fs12;
+                            color: Theme.ink3;
+                            vertical-alignment: center;
+                        }
+                        Pill {
+                            text: "柱状";
+                            active: root.chartkind == 0;
+                            clicked => { root.chartkindchanged(0); }
+                        }
+                        Pill {
+                            text: "折线";
+                            active: root.chartkind == 1;
+                            clicked => { root.chartkindchanged(1); }
+                        }
+                        Pill {
+                            text: "热力图";
+                            active: root.chartkind == 2;
+                            clicked => { root.chartkindchanged(2); }
+                        }
+                        Pill {
+                            text: "天际线";
+                            active: root.chartkind == 3;
+                            clicked => { root.chartkindchanged(3); }
+                        }
+                    }
+
+                    // 图表区（随形态切换高度）
+                    plot := Rectangle {
+                        height: root.chartkind == 3 ? skysize : 186px;
+
+                        // 天际线高度 = viewbox 高 × 等比缩放（缩放系数对齐 egui 的 tw 夹取 3..11，虚拟 tw=10）
+                        property <length> skysize: root.skyvbw > 0.0
+                            ? (root.skyvbh * Math.min(1.1, Math.max(0.3, plot.width / (root.skyvbw * 1px))) * 1px)
+                            : 320px;
+
+                        // 柱状（30 天）
+                        if (root.chartkind == 0 && !root.chartempty): Rectangle {
+                            width: plot.width;
+                            height: plot.height;
+                            for b in root.barsmodel: Rectangle {
+                                x: b.slot * (parent.width - 6px) + 3px;
+                                y: parent.height - 20px - b.fraction * (parent.height - 40px);
+                                width: (parent.width / Math.max(root.barsmodel.length, 1)) * 0.62;
+                                height: Math.max(b.fraction * (parent.height - 40px), b.fraction > 0 ? 2px : 0px);
+                                border-radius: Theme.r4;
+                                background: b.peak ? Theme.accentdeep : Theme.heatcolor(b.fraction == 0 ? 0 : (b.fraction > 0.75 ? 4 : (b.fraction > 0.5 ? 3 : (b.fraction > 0.25 ? 2 : 1))));
+                                bta := TouchArea {
+                                    changed has-hover => {
+                                        root.tipvisible = self.has-hover;
+                                        if (self.has-hover) {
+                                            root.tipdate = b.date;
+                                            root.tiptokens = b.tokens;
+                                            root.tipcost = b.cost;
+                                            root.tipx = Math.min(parent.x + parent.width / 2 + 12px, plot.width - 170px);
+                                            root.tipy = Math.min(20px, plot.height - 80px);
+                                        }
+                                    }
+                                }
+                            }
+                            // 底轴 + 首末日刻度
+                            Rectangle {
+                                y: parent.height - 20px;
+                                height: 1px;
+                                width: 100%;
+                                background: Theme.hairline;
+                            }
+                            Text {
+                                x: 0;
+                                y: parent.height - 18px;
+                                text: root.barsmodel.length > 0 ? root.barsmodel[0].label : "";
+                                font-size: 9px;
+                                color: Theme.ink4;
+                                font-family: Theme.fontmono;
+                            }
+                            Text {
+                                x: parent.width - self.preferred-width;
+                                y: parent.height - 18px;
+                                text: root.barsmodel.length > 0 ? root.barsmodel[root.barsmodel.length - 1].label : "";
+                                font-size: 9px;
+                                color: Theme.ink4;
+                                font-family: Theme.fontmono;
+                            }
+                        }
+
+                        // 折线（30 天）
+                        if (root.chartkind == 1 && !root.chartempty): Rectangle {
+                            width: plot.width;
+                            height: plot.height;
+                            Path {
+                                y: 20px;
+                                width: parent.width;
+                                height: parent.height - 40px;
+                                viewbox-width: 1000;
+                                viewbox-height: 100;
+                                commands: root.linepath;
+                                stroke: Theme.accent;
+                                stroke-width: 2px;
+                                fill: transparent;
+                            }
+                            for b in root.barsmodel: Rectangle {
+                                x: b.slot * (parent.width - 6px) + 3px - 2px;
+                                y: 20px + (1 - b.fraction) * (parent.height - 40px) - 2px;
+                                width: 4px;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.accent;
+                                lta := TouchArea {
+                                    changed has-hover => {
+                                        root.tipvisible = self.has-hover;
+                                        if (self.has-hover) {
+                                            root.tipdate = b.date;
+                                            root.tiptokens = b.tokens;
+                                            root.tipcost = b.cost;
+                                            root.tipx = Math.min(parent.x + 12px, plot.width - 170px);
+                                            root.tipy = Math.max(parent.y - 70px, 4px);
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                y: parent.height - 20px;
+                                height: 1px;
+                                width: 100%;
+                                background: Theme.hairline;
+                            }
+                            Text {
+                                x: 0;
+                                y: parent.height - 18px;
+                                text: root.barsmodel.length > 0 ? root.barsmodel[0].label : "";
+                                font-size: 9px;
+                                color: Theme.ink4;
+                                font-family: Theme.fontmono;
+                            }
+                            Text {
+                                x: parent.width - self.preferred-width;
+                                y: parent.height - 18px;
+                                text: root.barsmodel.length > 0 ? root.barsmodel[root.barsmodel.length - 1].label : "";
+                                font-size: 9px;
+                                color: Theme.ink4;
+                                font-family: Theme.fontmono;
+                            }
+                        }
+
+                        // 热力图（366 天，周日对齐）
+                        if (root.chartkind == 2 && !root.chartempty): heat := Rectangle {
+                            width: plot.width;
+                            height: plot.height;
+                            property <length> unit: Math.max(6px, Math.min(15px, Math.floor((plot.width - 24px) / Math.max(root.gridcols, 1) / 1px) * 1px));
+                            for c in root.cellsmodel: Rectangle {
+                                x: 20px + c.x * heat.unit;
+                                y: 16px + c.y * heat.unit;
+                                width: heat.unit - 2px;
+                                height: heat.unit - 2px;
+                                border-radius: 2px;
+                                background: Theme.heatcolor(c.level);
+                                cta := TouchArea {
+                                    changed has-hover => {
+                                        root.tipvisible = self.has-hover;
+                                        if (self.has-hover) {
+                                            root.tipdate = c.date;
+                                            root.tiptokens = c.tokens;
+                                            root.tipcost = c.cost;
+                                            root.tipx = Math.min(20px + c.x * heat.unit + 12px, plot.width - 170px);
+                                            root.tipy = Math.min(16px + c.y * heat.unit + 12px, plot.height - 80px);
+                                        }
+                                    }
+                                }
+                            }
+                            for c in root.cellsmodel: Text {
+                                x: 20px + c.x * (Math.max(6px, Math.min(15px, Math.floor((plot.width - 24px) / Math.max(root.gridcols, 1) / 1px) * 1px)));
+                                y: 0;
+                                text: c.month;
+                                opacity: c.month == "" ? 0 : 1;
+                                font-size: 9px;
+                                color: Theme.ink4;
+                            }
+                        }
+
+                        // 天际线（366 天等轴投影）
+                        if (root.chartkind == 3 && !root.chartempty): Rectangle {
+                            width: plot.width;
+                            height: plot.height;
+                            property <float> skyscale: Math.min(1.1, Math.max(0.3, plot.width / (root.skyvbw * 1px)));
+                            for t in root.towersmodel: Path {
+                                width: root.skyvbw * parent.skyscale * 1px;
+                                height: root.skyvbh * parent.skyscale * 1px;
+                                viewbox-width: root.skyvbw;
+                                viewbox-height: root.skyvbh;
+                                commands: t.top;
+                                fill: Theme.facecolor(t.level, 1);
+                            }
+                            for t in root.towersmodel: Path {
+                                width: root.skyvbw * parent.skyscale * 1px;
+                                height: root.skyvbh * parent.skyscale * 1px;
+                                viewbox-width: root.skyvbw;
+                                viewbox-height: root.skyvbh;
+                                commands: t.left;
+                                fill: Theme.facecolor(t.level, 2);
+                            }
+                            for t in root.towersmodel: Path {
+                                width: root.skyvbw * parent.skyscale * 1px;
+                                height: root.skyvbh * parent.skyscale * 1px;
+                                viewbox-width: root.skyvbw;
+                                viewbox-height: root.skyvbh;
+                                commands: t.right;
+                                fill: Theme.facecolor(t.level, 3);
+                            }
+                            // 命中层：包围盒矩形，模型顺序=画家顺序（前面塔后绘制，自然遮盖命中）
+                            for t in root.towersmodel: tta := TouchArea {
+                                x: t.bx * parent.skyscale * 1px;
+                                y: t.by * parent.skyscale * 1px;
+                                width: Math.max(t.bw * parent.skyscale * 1px, 2px);
+                                height: Math.max(t.bh * parent.skyscale * 1px, 2px);
+                                changed has-hover => {
+                                    root.tipvisible = self.has-hover;
+                                    if (self.has-hover) {
+                                        root.tipdate = t.date;
+                                        root.tiptokens = t.tokens;
+                                        root.tipcost = t.cost;
+                                        root.tipx = Math.min(self.x + self.width + 8px, plot.width - 170px);
+                                        root.tipy = Math.max(self.y - 70px, 4px);
+                                    }
+                                }
+                            }
+                        }
+
+                        // 悬停浮层
+                        if (root.tipvisible): Rectangle {
+                            x: root.tipx;
+                            y: root.tipy;
+                            min-height: 64px;
+                            width: 158px;
+                            border-radius: Theme.r4;
+                            border-width: 1px;
+                            border-color: Theme.hairline;
+                            background: Theme.dark ? #16161ce0 : #ffffffee;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 2px;
+                                Text { text: root.tipdate; font-size: 11px; color: Theme.ink2; font-family: Theme.fontmono; }
+                                Text { text: root.tiptokens + " tokens"; font-size: 11px; color: Theme.ink; font-family: Theme.fontmono; }
+                                Text { text: root.tipcost; font-size: 11px; color: Theme.ink; font-family: Theme.fontmono; }
+                            }
+                        }
+
+                        // 空数据占位
+                        if (root.chartempty): Text {
+                            y: parent.height / 2 - 10px;
+                            width: 100%;
+                            text: "暂无每日数据 — 首次扫描完成后出现";
+                            font-size: Theme.fs12;
+                            color: Theme.ink4;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 范围 / 视图 切换行 ──
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            vertical-stretch: 0;
+            Text {
+                text: "视图";
+                font-size: Theme.fs12;
+                color: Theme.ink4;
+                vertical-alignment: center;
+            }
+            Pill {
+                text: "主机";
+                active: root.view == 0;
+                clicked => { root.view = 0; root.tablefilterchanged(); }
+            }
+            Pill {
+                text: "按客户端";
+                active: root.view == 1;
+                clicked => { root.view = 1; root.tablefilterchanged(); }
+            }
+            Pill {
+                text: "按模型";
+                active: root.view == 2;
+                clicked => { root.view = 2; root.tablefilterchanged(); }
+            }
+            Rectangle { width: 12px; }
+            Text {
+                text: "范围";
+                font-size: Theme.fs12;
+                color: Theme.ink4;
+                vertical-alignment: center;
+            }
+            Pill {
+                text: "今天";
+                active: root.scope == 0;
+                clicked => { root.scope = 0; root.tablefilterchanged(); }
+            }
+            Pill {
+                text: "本月";
+                active: root.scope == 1;
+                clicked => { root.scope = 1; root.tablefilterchanged(); }
+            }
+            Pill {
+                text: "全部";
+                active: root.scope == 2;
+                clicked => { root.scope = 2; root.tablefilterchanged(); }
+            }
+        }
+
+        // ── 表格卡（绝对定位：表头固定 40px，Flickable 吃掉剩余全部高度） ──
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.paper;
+            border-radius: Theme.r14;
+            border-width: 1px;
+            border-color: Theme.hairline;
+            clip: true;
+
+            // 表头
+            Rectangle {
+                y: 0;
+                height: 40px;
+                width: 100%;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.view == 0 ? "主机" : (root.view == 1 ? "客户端" : "模型");
+                        font-size: Theme.fs12;
+                        font-weight: 500;
+                        color: Theme.ink3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 120px;
+                        text: "tokens";
+                        font-size: Theme.fs12;
+                        color: Theme.ink3;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    if (root.view == 2): Text {
+                        width: 110px;
+                        text: "cost";
+                        font-size: Theme.fs12;
+                        color: Theme.ink3;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        width: 80px;
+                        text: root.view == 0 ? "更新于" : "占比";
+                        font-size: Theme.fs12;
+                        color: Theme.ink3;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.hairline; }
+            }
+
+            // 表体：主机视图
+            if (root.hasdata && root.view == 0): Flickable {
+                y: 40px;
+                width: 100%;
+                height: parent.height - 40px;
+                viewport-height: hostsrows.preferred-height;
+                hostsrows := VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    for h in root.hostsmodel: hrow := Rectangle {
+                        height: 40px;
+                        property <bool> rowhover: hta.has-hover;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: h.name;
+                                font-size: Theme.fs13;
+                                font-weight: 500;
+                                color: h.expired ? Theme.ink4 : Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 120px;
+                                text: h.tokens;
+                                font-size: Theme.fs13;
+                                color: Theme.ink2;
+                                font-family: Theme.fontmono;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                width: 110px;
+                                text: h.cost;
+                                font-size: Theme.fs13;
+                                color: Theme.ink2;
+                                font-family: Theme.fontmono;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                width: 80px;
+                                text: h.age;
+                                font-size: Theme.fs13;
+                                color: Theme.ink3;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                        hta := TouchArea {}
+                        if (hrow.rowhover): Rectangle {
+                            width: 100%;
+                            height: 100%;
+                            background: Theme.dark ? #ffffff14 : #00000010;
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.hairline; }
+                    }
+                }
+            }
+
+            // 表体：客户端 / 模型视图
+            if (root.hasdata && root.view > 0): Flickable {
+                y: 40px;
+                width: 100%;
+                height: parent.height - 40px;
+                viewport-height: keysrows.preferred-height;
+                keysrows := VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    for k in root.keysmodel: krow := Rectangle {
+                        height: 40px;
+                        property <bool> rowhover: kta.has-hover;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: k.key;
+                                font-size: Theme.fs13;
+                                font-weight: 500;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                width: 120px;
+                                text: k.tokens;
+                                font-size: Theme.fs13;
+                                color: Theme.ink2;
+                                font-family: Theme.fontmono;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            if (root.view == 2): Text {
+                                width: 110px;
+                                text: k.cost;
+                                font-size: Theme.fs13;
+                                color: Theme.ink2;
+                                font-family: Theme.fontmono;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                width: 80px;
+                                text: k.share;
+                                font-size: Theme.fs13;
+                                color: Theme.ink3;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                        kta := TouchArea {}
+                        if (krow.rowhover): Rectangle {
+                            width: 100%;
+                            height: 100%;
+                            background: Theme.dark ? #ffffff14 : #00000010;
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.hairline; }
+                    }
+                }
+            }
+
+            // 空数据提示
+            if (!root.hasdata): Text {
+                y: 40px;
+                height: parent.height - 40px;
+                width: 100%;
+                text: "未找到设备记录 — 等待首次扫描完成，或先运行 `tokenmon collect --once`";
+                font-size: Theme.fs13;
+                color: Theme.ink4;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // ── 状态栏 ──
+        HorizontalLayout {
+            height: 24px;
+            spacing: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: 8px;
+                border-radius: 4px;
+                background: root.statuserror ? Theme.errorred : Theme.accent;
+            }
+            Text {
+                text: root.statustext;
+                font-size: Theme.fs12;
+                color: root.statuserror ? Theme.errorred : Theme.ink3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "下次扫描 " + root.nextscanin + "s";
+                font-size: Theme.fs12;
+                color: Theme.ink4;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // ── 关于弹窗（免版税许可的 AboutSlint 归属要求） ──
+    if (root.aboutopen): Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000066;
+        TouchArea {
+            clicked => { root.aboutopen = false; }
+        }
+        Rectangle {
+            x: (parent.width - self.preferred-width) / 2;
+            y: (parent.height - self.preferred-height) / 2;
+            preferred-width: 360px;
+            preferred-height: 220px;
+            background: Theme.paper;
+            border-radius: Theme.r18;
+            border-width: 1px;
+            border-color: Theme.hairline;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: "关于 tokenmon"; font-size: Theme.fs14; font-weight: 600; color: Theme.ink; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: Theme.r8;
+                    border-width: 1px;
+                    border-color: Theme.hairline;
+                    AboutSlint {}
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    GhostBtn {
+                        text: "关闭";
+                        clicked => { root.aboutopen = false; }
+                    }
+                }
+            }
+        }
+    }
 }

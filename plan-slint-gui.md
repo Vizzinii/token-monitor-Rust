@@ -129,10 +129,30 @@ slint = "1" → 解析 1.14.1；slint-build = "1" → 1.14.1；renderer 特性�
 附录 B：色彩 token 映射表（会话 2 填写）
 | css 变量 | 值 | Theme 属性名 | 深色对应值 |
 | --- | --- | --- | --- |
-| （paper/paper-2/paper-3/ink/ink-2/ink-3/ink-4/hairline/accent/accent-deep/accent-soft/positive/bar-track 逐行补全） |  |  |  |
+| --paper | #ffffff | Theme.paper | #16161c |
+| --paper-2 | #fbfbfb | Theme.paper2 | #1e1e26 |
+| --paper-3 | #f6f6f7 | Theme.paper3 | #262631 |
+| body 背景（非变量，补充） | #f3f3f5 | Theme.frame | #101015 |
+| --ink | #0a0a0a | Theme.ink | #f2f2f6 |
+| --ink-2 | #3a3a3a | Theme.ink2 | #c9c9d2 |
+| --ink-3 | #6b6b6b | Theme.ink3 | #8e8e99 |
+| --ink-4 | #9a9a9a | Theme.ink4 | #61616c |
+| --hairline | #e7e7ea | Theme.hairline | #2c2c37 |
+| --accent | #2e3bf0 | Theme.accent | #5a66ff |
+| --accent-deep | #1d2bd1 | Theme.accentDeep | #3d49e8 |
+| --accent-soft | #eef0ff | Theme.accentSoft | #232950 |
+| --positive | #147a4d | Theme.positive | #3ecf8e |
+| --bar-track | #eef0f4 | Theme.barTrack | #23232d |
+
+深色取值为首版实验值（炭底三档 #16161c/#1e1e26/#262631、白墨阶反转、蓝/绿保持色相提亮），经会话 2 截图目检通过后定稿；后续仅微调亮度时更新本表。
+字体与字号：中文 = 微软雅黑（.slint 内 `import "C:/Windows/Fonts/msyh.ttc"` 自动注册）；数字 = Consolas 等宽（`import "C:/Windows/Fonts/consola.ttf"`）；字号阶 11/12/13/14/18/32px（施工单所写 19px 与权威 CSS 的 18px 不符，以 styles.css 为准）；圆角档 r4/r8/r10/r14/r18/rPill(999px)。
 附录 C：会话间交接登记（滚动维护）
-main 定稿哈希：＿＿＿；分支名 slint-gui；
+main 定稿哈希：8e18e94（docs(plan): 落盘 Slint GUI 重构执行计划）；分支名 slint-gui；
 每会话结束追加一行：日期｜里程碑｜已过检查门｜工作区是否干净｜遗留事项。
+
+2026-08-27｜会话0-1｜G0/G1｜干净（main=8e18e94，分支提交 113041d feat(slint)）｜无
+2026-08-27｜会话2｜G2（色卡截图+像素验证过）｜干净（已提交）｜无
+2026-08-28｜会话3-7 一次执行（fleet 抽取/数据绑定/柱状+热力/天际线+折线+悬停/入口切换）｜G3-G8 自动化验证过（88+4 测试、collect/pricing 对账、深浅 token 逐字节命中、四形态渲染、egui 后备、MessageBoxW 互斥）｜不干净：用户明确要求全程不提交不推送｜待用户试 D:\Rust\targets\tokenmon\debug\tokenmon.exe 后再定提交；About 入口已实现（AboutSlint 归因义务 discharged）
 附录 D：已知坑速查
 中文缺字：初始化时读 C:\Windows\Fonts\msyh.ttc 以 slint API 注册自定义字体族（femtovg 不吃系统回退时的标准解法）；
 工作线程碰 UI 必须走 invoke_from_event_loop，否则 panic；
