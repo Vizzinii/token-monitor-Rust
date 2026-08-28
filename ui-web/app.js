@@ -470,6 +470,30 @@ function observeChartResize() {
 
 /* ---------- 30-day bars ---------- */
 
+/** Mean-reference label: dashed line + a chip that sits above it near the
+    right edge. The chip has a translucent backing so it stays readable even
+    when a tall bar runs underneath (P1-11). */
+function appendMeanLabel(g, x, y, text) {
+  const lab = svgEl("text", {
+    x, y, "text-anchor": "end", fill: "var(--muted)", "font-size": 9,
+  });
+  lab.textContent = text;
+  g.append(lab);
+  // measure after attach so getBBox has layout; pad the chip around the text
+  const bb = lab.getBBox();
+  const padX = 5, padY = 3, chipH = bb.height + padY * 2;
+  const chip = svgEl("rect", {
+    x: x - bb.width - padX,
+    y: y - bb.height - padY,
+    width: bb.width + padX * 2,
+    height: chipH,
+    rx: 4,
+    fill: "var(--surface)",
+    opacity: 0.85,
+  });
+  g.insertBefore(chip, lab);
+}
+
 function renderBars(days, box, W) {
   const H = 190, padL = 40, padB = 22, padT = 12;
   const plotW = W - padL - 14, plotH = H - padT - padB;
@@ -496,9 +520,7 @@ function renderBars(days, box, W) {
     x1: padL, y1: meanY, x2: W - 14, y2: meanY,
     stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
   }));
-  const avgLab = svgEl("text", { x: W - 16, y: meanY - 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9 });
-  avgLab.textContent = "30日均 " + fmtAxis(avg);
-  g.append(avgLab);
+  appendMeanLabel(g, W - 16, meanY - 4, "30日均 " + fmtAxis(avg));
 
   days.forEach((d, i) => {
     const h = Math.max(1, (d.tokens / peak) * plotH);
@@ -575,9 +597,7 @@ function renderLine(days, box, W) {
     x1: padL, y1: meanY, x2: W - 14, y2: meanY,
     stroke: "var(--muted)", "stroke-width": 1.2, "stroke-dasharray": "6 5", opacity: 0.7,
   }));
-  const avgLab = svgEl("text", { x: W - 16, y: meanY - 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 9 });
-  avgLab.textContent = "30日均 " + fmtAxis(avg);
-  g.append(avgLab);
+  appendMeanLabel(g, W - 16, meanY - 4, "30日均 " + fmtAxis(avg));
 
   const areaPoly = svgEl("polygon", { points: area, fill: "url(#line-grad)", opacity: 0.35 });
   const defs = svgEl("defs", {});
