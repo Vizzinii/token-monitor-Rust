@@ -311,17 +311,24 @@ body {
 .scope:hover { color: var(--ink-2); }
 .scope.active { background: var(--surface-3); color: var(--ink); }
 
-.model-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
+.model-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .model-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .model-table td { padding: 7px 8px; border-bottom: 1px solid rgba(128, 128, 140, 0.12); color: var(--ink-2); }
 .model-table tr:last-child td { border-bottom: none; }
 .model-table tr:hover td { background: var(--surface-2); }
 .model-table .num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.model-cell { font-weight: 600; color: var(--ink); }
-.model-table th:nth-child(4) { width: 62px; text-align: left; }
+/* long model names must ellipsize instead of widening the table past the
+   460px window (P1-9): fixed layout + max-width:0 lets the name column be
+   compressed, the other columns keep their pixel widths */
+.model-cell {
+  font-weight: 600; color: var(--ink);
+  max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.model-table th:nth-child(4) { width: 84px; text-align: left; } /* share bar column — keep in sync with td.model-bar-cell */
 .model-bar-cell { width: 84px; }
 .model-bar { display: block; height: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--accent), var(--accent-strong)); opacity: 0.85; }
 td.model-pct { color: var(--muted); font-size: 11px; }
+.model-table th:nth-child(5) { width: 52px; } /* pct % column */
 
 /* ---------- hosts (vertical list, one row per machine) ---------- */
 .devices { padding: 14px 15px; }
