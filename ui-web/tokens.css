@@ -271,9 +271,9 @@ body {
 .kind.active { background: var(--accent); color: #fff; }
 
 .chart-canvas { width: 100%; }
-/* fix a floor height so bars/line don't get squashed in the 460px window:
-   the wide viewBox stretches horizontally, height:auto would crush it */
-.chart-canvas svg { display: block; width: 100%; height: 190px; }
+/* viewBox is laid out 1:1 with the container (renderChart measures clientWidth),
+   so height comes from the viewBox H and nothing stretches with the window */
+.chart-canvas svg { display: block; width: 100%; height: auto; }
 
 .bar { transition: opacity 0.15s ease; transform-box: fill-box; transform-origin: bottom; animation: bar-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--delay, 0ms); }
 .bar:hover { opacity: 0.75; }

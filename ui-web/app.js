@@ -154,6 +154,7 @@ $("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-models").addEventListener("click", () => switchTab("models"));
 bindWindowControls();
 initTheme();
+observeChartResize();
 document.querySelectorAll("#chart-kinds .kind").forEach((btn) => {
   btn.addEventListener("click", () => switchKind(btn.dataset.kind));
 });
@@ -416,25 +417,45 @@ function hideTooltip(after = 80) {
 
 function renderChart() {
   const box = $("chart-view");
+  // render at the container's real pixel width so the SVG viewBox is 1:1
+  // with the layout: text keeps its px size and never stretches with the
+  // window (previous fixed 1000-wide viewBox + preserveAspectRatio=none
+  // warped everything, labels included, when the window was resized).
+  const W = Math.max(200, box.clientWidth || 600);
   box.innerHTML = "";
   const label = $("chart-window-label");
   switch (chartKind) {
     case "bars":
       label.textContent = "近 30 天";
-      renderBars(lastDashboard.daily30, box); break;
+      renderBars(lastDashboard.daily30, box, W); break;
     case "line":
       label.textContent = "近 30 天";
-      renderLine(lastDashboard.daily30, box); break;
+      renderLine(lastDashboard.daily30, box, W); break;
     case "heat":
       label.textContent = "近一年";
-      renderHeatmap(lastDashboard.daily366, box); break;
+      renderHeatmap(lastDashboard.daily366, box, W); break;
   }
+}
+
+// Redraw on window resize: the viewBox is bound to the container width, so a
+// stretch must re-layout rather than let preserveAspectRatio squash it.
+let chartResizeRaf = null;
+function observeChartResize() {
+  const box = $("chart-view");
+  if (!box || !window.ResizeObserver) return;
+  new ResizeObserver(() => {
+    if (chartResizeRaf || !lastDashboard || activeTab !== "charts") return;
+    chartResizeRaf = requestAnimationFrame(() => {
+      chartResizeRaf = null;
+      renderChart();
+    });
+  }).observe(box);
 }
 
 /* ---------- 30-day bars ---------- */
 
-function renderBars(days, box) {
-  const W = 1000, H = 190, padL = 40, padB = 22, padT = 12;
+function renderBars(days, box, W) {
+  const H = 190, padL = 40, padB = 22, padT = 12;
   const plotW = W - padL - 14, plotH = H - padT - padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
   const avg = days.reduce((s, d) => s + d.tokens, 0) / Math.max(1, days.length);
@@ -442,7 +463,7 @@ function renderBars(days, box) {
   const slot = plotW / n;
   const barW = Math.max(2, Math.min(15, slot * 0.6));
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
   const g = svgEl("g", {});
 
   for (let i = 0; i <= 4; i++) {
@@ -495,8 +516,8 @@ function renderBars(days, box) {
 
 /* ---------- 30-day line / area ---------- */
 
-function renderLine(days, box) {
-  const W = 1000, H = 190, padL = 40, padB = 22, padT = 16;
+function renderLine(days, box, W) {
+  const H = 190, padL = 40, padB = 22, padT = 16;
   const plotW = W - padL - 14, plotH = H - padT - padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
   const avg = days.reduce((s, d) => s + d.tokens, 0) / Math.max(1, days.length);
@@ -510,7 +531,7 @@ function renderLine(days, box) {
   const line = days.map((_, i) => pt(i)).join(" ");
   const area = `${padL},${padT + plotH} ` + line + ` ${px(n - 1)},${padT + plotH}`;
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
   const g = svgEl("g", {});
 
   for (let i = 0; i <= 4; i++) {
@@ -577,20 +598,22 @@ function heatLevel(tokens, peak) {
   return 4;
 }
 
-function renderHeatmap(days, box) {
-  const W = 1000, CELL = 14, GAP = 3;
+function renderHeatmap(days, box, W) {
+  const GAP = 3, padL = 6, padR = 6, padB = 16;
   const cols = Math.ceil(days.length / 7);
-  const H = 7 * (CELL + GAP) + 10;
+  // cell size adapts to the actual container width so the grid fills it
+  const CELL = Math.max(6, Math.min(16, (W - padL - padR - (cols - 1) * GAP) / cols));
+  const H = 7 * (CELL + GAP) + padB;
   const peak = Math.max(...days.map((d) => d.tokens), 1);
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
   const g = svgEl("g", {});
   days.forEach((d, i) => {
     if (!d) return;
     const col = Math.floor(i / 7), row = i % 7;
-    const x = col * (CELL + GAP), y = row * (CELL + GAP);
+    const x = padL + col * (CELL + GAP), y = row * (CELL + GAP);
     const rect = svgEl("rect", {
-      x, y, width: CELL, height: CELL, rx: 2.5, class: "heat-cell",
+      x, y, width: CELL, height: CELL, rx: Math.min(2.5, CELL * 0.18), class: "heat-cell",
       fill: HEAT_LEVELS[heatLevel(d.tokens, peak)],
     });
     rect.style.setProperty("--delay", (col * 10) + "ms");
@@ -604,7 +627,7 @@ function renderHeatmap(days, box) {
   });
   for (const [m, i] of months) {
     const col = Math.floor(i / 7);
-    const lab = svgEl("text", { x: col * (CELL + GAP), y: H - 2, fill: "var(--muted)", "font-size": 9 });
+    const lab = svgEl("text", { x: padL + col * (CELL + GAP), y: H - 3, fill: "var(--muted)", "font-size": 9 });
     lab.textContent = m.slice(5) + "月";
     g.append(lab);
   }
@@ -612,14 +635,14 @@ function renderHeatmap(days, box) {
   svg.append(g);
   box.append(svg);
 
-  // Container-level hit testing: hover any cell (or the 3px gaps around it)
+  // Container-level hit testing: hover any cell (or the gaps around it)
   // keeps the tooltip visible; it only hides when the pointer leaves the
   // chart. Per-cell enter/leave flickered on the gaps.
   svg.addEventListener("pointermove", (e) => {
     const r = svg.getBoundingClientRect();
     const vx = ((e.clientX - r.left) / r.width) * W;
     const vy = ((e.clientY - r.top) / r.height) * H;
-    const col = Math.floor(vx / (CELL + GAP));
+    const col = Math.floor((vx - padL) / (CELL + GAP));
     const row = Math.floor(vy / (CELL + GAP));
     const i = col * 7 + row;
     const d = days[i];
