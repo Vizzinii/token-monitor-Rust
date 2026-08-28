@@ -189,12 +189,9 @@ function setKpi(prefix, k) {
   $(prefix + "-cost").textContent = fmtCost(k.cost);
 }
 
-/* 7-day sparkline + change vs the previous 7-day window, drawn in the
-   KPI card's corner. `days` is the 30-day series; the last 7 days paint the
-   spark, and the delta compares that block to the 7 days before it. */
+/* 7-day sparkline in the KPI card corner (`days` = the tail series to draw). */
 function renderKpiSpark(prefix, days) {
   const last7 = days.slice(-7);
-  const prev7 = days.slice(-14, -7);
   const el = $("spark-" + prefix);
   const svgNS = "http://www.w3.org/2000/svg";
   el.innerHTML = "";
@@ -211,19 +208,52 @@ function renderKpiSpark(prefix, days) {
   poly.setAttribute("stroke-linejoin", "round");
   poly.setAttribute("stroke-linecap", "round");
   el.append(poly);
+}
 
-  const last = last7.reduce((s, d) => s + d.tokens, 0);
-  const prev = prev7.reduce((s, d) => s + d.tokens, 0);
+/* One delta badge: pct >= 0 green ↗, negative red ↘; null hides the badge. */
+function renderKpiDelta(prefix, pct) {
   const deltaEl = $("delta-" + prefix);
-  if (prev <= 0) {
+  if (pct == null) {
     deltaEl.textContent = "";
+    deltaEl.className = "kpi-delta";
     return;
   }
-  const pct = ((last - prev) / prev) * 100;
   const cls = pct >= 0 ? "up" : "down";
   const arrow = pct >= 0 ? "↗" : "↘";
   deltaEl.textContent = (pct >= 0 ? "+" : "") + pct.toFixed(1) + "% " + arrow;
   deltaEl.className = "kpi-delta " + cls;
+}
+
+/* 今日 vs 昨日 — the day series ends today, so the last two entries are it. */
+function renderTodayDelta(prefix, days) {
+  if (days.length < 2) { renderKpiDelta(prefix, null); return; }
+  const today = days[days.length - 1].tokens;
+  const yesterday = days[days.length - 2].tokens;
+  if (yesterday <= 0) { renderKpiDelta(prefix, null); return; }
+  renderKpiDelta(prefix, ((today - yesterday) / yesterday) * 100);
+}
+
+function monthKey(dateStr) { return dateStr.slice(0, 7); } // "YYYY-MM"
+
+function prevMonthKey(key) {
+  const [y, m] = key.split("-").map(Number);
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/* 本月 vs 上自然月: 8.28 → 8.1..8.28 vs 7.1..7.31 (calendar months from the
+   year-long series, not a rolling 30-day window). */
+function renderMonthDelta(prefix, days) {
+  if (!days.length) { renderKpiDelta(prefix, null); return; }
+  const thisMonth = monthKey(days[days.length - 1].date);
+  const lastMonth = prevMonthKey(thisMonth);
+  let cur = 0, prev = 0;
+  for (const d of days) {
+    const k = monthKey(d.date);
+    if (k === thisMonth) cur += d.tokens;
+    else if (k === lastMonth) prev += d.tokens;
+  }
+  if (prev <= 0) { renderKpiDelta(prefix, null); return; }
+  renderKpiDelta(prefix, ((cur - prev) / prev) * 100);
 }
 
 function renderDashboard(d) {
@@ -234,6 +264,9 @@ function renderDashboard(d) {
   renderKpiSpark("today", d.daily30);
   renderKpiSpark("month", d.daily30);
   renderKpiSpark("all", d.daily366);
+  renderTodayDelta("today", d.daily366);
+  renderMonthDelta("month", d.daily366);
+  renderKpiDelta("all", null); // 全部时间无环比意义
   renderStatus(d.status);
   renderChart();
   renderHosts(d.devices);
