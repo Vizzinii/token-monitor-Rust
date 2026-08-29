@@ -196,22 +196,64 @@ document.querySelectorAll("#chart-kinds .kind").forEach((btn) => {
   btn.addEventListener("click", () => switchKind(btn.dataset.kind));
 });
 
-/* Each panel owns an independent 今日/本月/全部 group; the picked scope lives
-   in the returned state so the two tables don't fight over one variable. */
-function bindScopeGroup(panelId, onChange) {
-  const state = { scope: "today" };
-  const buttons = document.querySelectorAll("#" + panelId + " .scope");
+/* Each panel owns an independent scope controller: the 今日/本月/全部 group
+   plus a 某日 toggle that serves one calendar day's breakdown from the
+   backend cache (`day_detail`, no rescan on the happy path). The picked
+   scope and the loaded day live in the returned state so the two tables
+   don't fight over one variable. */
+function bindPanelScope(panelId, prefix, onChange) {
+  const state = { scope: "today", day: null }; // day: {date, models, clients, loading}
+  const buttons = document.querySelectorAll("#" + panelId + " .scope:not(.day-toggle)");
+  const dayBtn = $(prefix + "-day-btn");
+  const dayInput = $(prefix + "-day-input");
+
   buttons.forEach((btn) => {
     btn.addEventListener("click", () => {
       state.scope = btn.dataset.scope;
+      state.day = null; // leaving day mode
+      dayBtn.textContent = "某日";
+      dayBtn.classList.remove("active");
       buttons.forEach((b) => b.classList.toggle("active", b === btn));
       if (lastDashboard) onChange();
     });
   });
+
+  dayBtn.addEventListener("click", () => {
+    try { dayInput.showPicker(); } catch (e) { dayInput.click(); }
+  });
+
+  dayInput.addEventListener("change", async () => {
+    const date = dayInput.value;
+    if (!date) return;
+    state.scope = "day";
+    state.day = { date, models: [], clients: [], loading: true };
+    buttons.forEach((b) => b.classList.remove("active"));
+    dayBtn.textContent = date;
+    dayBtn.classList.add("active");
+    onChange(); // paint the loading row immediately
+    try {
+      const detail = await window.__TAURI__.core.invoke("day_detail", { date });
+      if (state.day && state.day.date === detail.date) {
+        state.day.models = detail.models;
+        state.day.clients = detail.clients;
+      }
+    } catch (err) {
+      if (state.day && state.day.date === date) {
+        $("status-text").textContent = "查询失败: " + String(err);
+        $("status-text").classList.add("error");
+      }
+    } finally {
+      if (state.day && state.day.date === date) {
+        state.day.loading = false;
+        onChange();
+      }
+    }
+  });
+
   return state;
 }
-const modelScope = bindScopeGroup("panel-models", renderModels);
-const clientScope = bindScopeGroup("panel-clients", renderClients);
+const modelScope = bindPanelScope("panel-models", "model", renderModels);
+const clientScope = bindPanelScope("panel-clients", "client", renderClients);
 
 /* ---------- kpi (rolling counters, token-monitor style) ---------- */
 
@@ -356,6 +398,11 @@ function monthDays(days, key) {
 
 function renderDashboard(d) {
   lastDashboard = d;
+  const firstDay = d.detail_first_date || "";
+  for (const input of [$("model-day-input"), $("client-day-input")]) {
+    input.min = firstDay;
+    input.max = localToday();
+  }
   setKpis(d.today, d.month, d.all_time);
   renderKpiSpark("today", d.daily30.slice(-7));
   const thisMonth = monthKey(d.daily366[d.daily366.length - 1].date);
@@ -386,6 +433,26 @@ function renderStatus(status) {
   }
 }
 
+/* Backend updatedAt is a UTC RFC3339 instant; render it in the local zone
+   with the calendar date and the clock time on separate lines. Returns null
+   when the string is unparseable (caller falls back to the raw text). */
+function localStamp(updatedAt) {
+  const d = new Date(updatedAt);
+  if (isNaN(d.getTime())) return null;
+  const p = (n) => String(n).padStart(2, "0");
+  return {
+    date: d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()),
+    time: p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()),
+  };
+}
+
+/** Local calendar day "YYYY-MM-DD" — the date picker's `max`. */
+function localToday() {
+  const p = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  return now.getFullYear() + "-" + p(now.getMonth() + 1) + "-" + p(now.getDate());
+}
+
 function renderHosts(devices) {
   const box = $("hosts");
   box.innerHTML = "";
@@ -412,7 +479,17 @@ function renderHosts(devices) {
     name.textContent = d.hostname;
     const meta = document.createElement("div");
     meta.className = "host-meta";
-    meta.textContent = "更新于 " + d.updated_at + (d.expired ? " · 已过期" : "");
+    const stamp = localStamp(d.updated_at);
+    const dateLine = document.createElement("div");
+    const timeLine = document.createElement("div");
+    if (stamp) {
+      dateLine.textContent = "更新于 " + stamp.date;
+      timeLine.textContent = stamp.time + (d.expired ? " · 已过期" : "");
+    } else {
+      dateLine.textContent = "更新于 " + d.updated_at;
+      timeLine.textContent = d.expired ? "已过期" : "";
+    }
+    meta.append(dateLine, timeLine);
     main.append(name, meta);
 
     const nums = document.createElement("div");
@@ -493,6 +570,13 @@ function renderKeyTable(tbodyId, rows, withCost, emptyText) {
 }
 
 function renderModels() {
+  if (modelScope.scope === "day") {
+    const day = modelScope.day;
+    // DayDetailView keys the name as `model`; the shared table reads `name`
+    const rows = day ? day.models.map((r) => ({ name: r.model, tokens: r.tokens, cost: r.cost })) : [];
+    renderKeyTable("model-rows", rows, true, day && day.loading ? "加载中…" : "该日暂无数据");
+    return;
+  }
   if (!lastDashboard) return;
   // ModelView keys the name as `model`; the shared table reads `name`
   const rows = (lastDashboard.models[modelScope.scope] || [])
@@ -501,6 +585,11 @@ function renderModels() {
 }
 
 function renderClients() {
+  if (clientScope.scope === "day") {
+    const day = clientScope.day;
+    renderKeyTable("client-rows", day ? day.clients : [], false, day && day.loading ? "加载中…" : "该日暂无数据");
+    return;
+  }
   if (!lastDashboard) return;
   renderKeyTable("client-rows", lastDashboard.clients[clientScope.scope] || [], false, "暂无客户端数据");
 }
@@ -889,6 +978,7 @@ async function refresh() {
   setScanning(true);
   try {
     renderDashboard(await window.__TAURI__.core.invoke("refresh_dashboard"));
+    await refreshDayScopes();
   } catch (err) {
     $("status-text").textContent = "刷新失败: " + String(err);
     $("status-text").classList.add("error");
@@ -896,6 +986,27 @@ async function refresh() {
     inFlight = false;
     setScanning(false);
   }
+}
+
+/* A background refresh just replaced the cached aggregate; day mode re-asks
+   the backend so the picked day stays current. Silent on failure — the scan
+   status line already reports the real error. */
+function refreshDayScopes() {
+  const jobs = [];
+  for (const scope of [modelScope, clientScope]) {
+    if (scope.scope !== "day" || !scope.day || scope.day.loading) continue;
+    const date = scope.day.date;
+    jobs.push(
+      window.__TAURI__.core.invoke("day_detail", { date }).then((detail) => {
+        if (scope.day && scope.day.date === detail.date) {
+          scope.day.models = detail.models;
+          scope.day.clients = detail.clients;
+        }
+      }).catch(() => {})
+    );
+  }
+  if (!jobs.length) return Promise.resolve();
+  return Promise.all(jobs).then(() => { renderModels(); renderClients(); });
 }
 
 function scheduleNext() { // the only writer of nextAt

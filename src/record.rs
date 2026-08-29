@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Local, Months, NaiveDate, SecondsFormat, TimeZo
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// One host's usage snapshot, written to `devices/<deviceId>.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,19 +25,34 @@ pub struct DeviceRecord {
     pub today: Period,
     pub month: Period,
     pub all_time: Period,
-    /// Per-day totals (schema v3), local calendar day keys — the allTime
-    /// window expanded one entry per day, feeding the trend charts. Missing
-    /// on older records, so reads must default (the next scan rewrites it).
+    /// Per-day totals plus the per-day client/model breakdown (schema v4),
+    /// local calendar day keys — the allTime window expanded one entry per
+    /// day, feeding the trend charts and the per-day model/client views.
+    /// Missing on older records, so reads must default (the next scan
+    /// rewrites it).
     #[serde(default)]
     pub daily: BTreeMap<String, DayTotal>,
 }
 
-/// One calendar day's authoritative totals for the trend series (v3).
+/// One calendar day's authoritative totals for the trend series (v3),
+/// extended in v4 with the per-day client/model breakdown so the by-model
+/// and by-client tables can be filtered to a single day. The maps carry the
+/// same semantics as `Period`'s (per-key tokens close over `tokens`) and
+/// merge additively across devices like the period maps. The breakdown is
+/// missing on v3 records, so reads must default — the next full-history scan
+/// rewrites it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DayTotal {
     pub tokens: i64,
     pub cost: f64,
+    /// Added in schema v4; missing on v3 records, so reads must default.
+    #[serde(default)]
+    pub clients: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub models: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub model_costs: BTreeMap<String, f64>,
 }
 
 /// Wall-clock windows the producing device stamped each snapshot with.

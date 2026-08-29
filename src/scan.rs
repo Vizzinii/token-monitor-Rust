@@ -120,10 +120,13 @@ pub fn bucket_contributions(
             add_contribution(&mut today, c);
         }
         // Trend series covers the same window as allTime (same since-guard);
-        // plan A rebuilds the whole map from every scan.
+        // plan A rebuilds the whole map from every scan. The v4 per-day
+        // breakdown rides along so the by-model/by-client tables can filter
+        // to one day.
         let day = daily.entry(c.date.clone()).or_default();
         day.tokens += c.totals.tokens;
         day.cost += c.totals.cost;
+        add_key_breakdown(&mut day.clients, &mut day.models, &mut day.model_costs, c);
     }
 
     round_cost(&mut today);
@@ -131,8 +134,31 @@ pub fn bucket_contributions(
     round_cost(&mut all_time);
     for day in daily.values_mut() {
         day.cost = (day.cost * 1_000_000.0).round() / 1_000_000.0;
+        for cost in day.model_costs.values_mut() {
+            *cost = (*cost * 1_000_000.0).round() / 1_000_000.0;
+        }
     }
     (today, month, all_time, daily)
+}
+
+/// Folds one contribution's per-(client, model) rows into the per-key maps
+/// shared by windows (`Period`) and single days (`DayTotal`). Per-key maps
+/// use the same authoritative notion of "tokens for this key" as the day
+/// total, so the maps close over their enclosing total.
+fn add_key_breakdown(
+    clients: &mut BTreeMap<String, i64>,
+    models: &mut BTreeMap<String, i64>,
+    model_costs: &mut BTreeMap<String, f64>,
+    c: &DailyContribution,
+) {
+    for cc in &c.clients {
+        let tokens = client_tokens(cc);
+        if tokens > 0 {
+            *clients.entry(cc.client.clone()).or_insert(0) += tokens;
+            *models.entry(cc.model_id.clone()).or_insert(0) += tokens;
+            *model_costs.entry(cc.model_id.clone()).or_insert(0.0) += cc.cost;
+        }
+    }
 }
 
 /// Adds one day's authoritative totals and breakdown into a period.
@@ -143,23 +169,12 @@ fn add_contribution(period: &mut Period, c: &DailyContribution) {
     period.output += c.token_breakdown.output;
     period.cache_read += c.token_breakdown.cache_read;
     period.cache_write += c.token_breakdown.cache_write;
-    for cc in &c.clients {
-        // Per-key maps use the same authoritative notion of "tokens for this
-        // key" as the day total, so the maps close over total_tokens.
-        let tokens = client_tokens(cc);
-        if tokens > 0 {
-            *period.clients.entry(cc.client.clone()).or_insert(0) += tokens;
-        }
-        if tokens > 0 {
-            *period.models.entry(cc.model_id.clone()).or_insert(0) += tokens;
-        }
-        if tokens > 0 {
-            // Per-model cost shares the same key set as `models`; the value
-            // is tokscale's authoritative per-(client,model) cost, which
-            // already reflects custom pricing.
-            *period.model_costs.entry(cc.model_id.clone()).or_insert(0.0) += cc.cost;
-        }
-    }
+    add_key_breakdown(
+        &mut period.clients,
+        &mut period.models,
+        &mut period.model_costs,
+        c,
+    );
 }
 
 fn client_tokens(cc: &ClientContribution) -> i64 {
@@ -254,6 +269,27 @@ mod tests {
         assert_eq!(daily["2026-08-25"].tokens, 250);
         assert_eq!(daily["2026-08-25"].cost, 0.025123);
         assert_eq!(daily["2026-08-24"].tokens, 100);
+    }
+
+    #[test]
+    fn daily_series_keeps_per_day_client_model_breakdown() {
+        let contribs = vec![
+            contribution("2026-08-25", 200, 0.02, "codex", "gpt-x"),
+            contribution("2026-08-25", 50, 0.005, "claude", "claude-x"),
+            contribution("2026-08-24", 100, 0.01, "codex", "gpt-x"),
+        ];
+        let (_, _, _, daily) = bucket_contributions(&contribs, now_at(2026, 8, 25), "2024-01-01");
+        let day = &daily["2026-08-25"];
+        assert_eq!(day.clients.get("codex"), Some(&200));
+        assert_eq!(day.clients.get("claude"), Some(&50));
+        assert_eq!(day.models.get("gpt-x"), Some(&200));
+        assert_eq!(day.models.get("claude-x"), Some(&50));
+        assert_eq!(day.model_costs.get("gpt-x"), Some(&0.02));
+        assert_eq!(day.model_costs.get("claude-x"), Some(&0.005));
+        assert!(
+            !daily["2026-08-24"].clients.contains_key("claude"),
+            "the breakdown stays scoped to its own day"
+        );
     }
 
     #[test]

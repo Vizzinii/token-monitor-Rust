@@ -373,6 +373,16 @@ body {
 }
 .scope:hover { color: var(--ink-2); }
 .scope.active { background: var(--surface-3); color: var(--ink); }
+/* 某日 toggle sits left of the 今日/本月/全部 group; once a day is picked it
+   shows the date, so keep digits aligned like the mono counters. */
+.scope-row { display: flex; align-items: center; gap: 6px; }
+.day-toggle { font-variant-numeric: tabular-nums; }
+/* Offscreen but still rendered so the 某日 button can open its native picker
+   through showPicker() (display:none inputs cannot). */
+.day-input {
+  position: absolute; width: 1px; height: 1px; opacity: 0;
+  pointer-events: none; border: 0; padding: 0;
+}
 
 .model-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .model-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -421,7 +431,7 @@ body {
 .host-row {
   display: flex; align-items: center; gap: 12px;
   border: 1px solid var(--line); border-radius: var(--r-md);
-  padding: 9px 13px;
+  padding: 12px 15px;
   background: var(--surface-2);
   transition: background 0.15s ease;
 }
@@ -438,7 +448,7 @@ body {
 }
 .host-row .host-main { flex: 1 1 auto; min-width: 0; }
 .host-row .host-name { font-weight: 600; color: var(--ink); font-size: 12.5px; }
-.host-row .host-meta { font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); margin-top: 2px; }
+.host-row .host-meta { font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); margin-top: 3px; line-height: 1.55; }
 .host-row .host-nums { display: flex; gap: 14px; flex: 0 0 auto; }
 .host-row .host-num b { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--ink); }
 .host-row .host-num span { font-size: 10px; color: var(--muted); }

@@ -84,7 +84,7 @@
 
   <nav class="tabs" role="tablist">
     <button id="tab-models" class="tab active" role="tab" aria-selected="true">模型明细</button>
-    <button id="tab-clients" class="tab" role="tab" aria-selected="false">客户端</button>
+    <button id="tab-clients" class="tab" role="tab" aria-selected="false">客户端明细</button>
     <button id="tab-charts" class="tab" role="tab" aria-selected="false">图表</button>
     <button id="tab-hosts" class="tab" role="tab" aria-selected="false">主机</button>
   </nav>
@@ -92,10 +92,14 @@
   <section id="panel-models" class="models glass" role="tabpanel">
     <div class="models-head">
       <h2 class="chart-title">模型明细</h2>
-      <div class="scope-group">
-        <button class="scope active" data-scope="today">今日</button>
-        <button class="scope" data-scope="month">本月</button>
-        <button class="scope" data-scope="all_time">全部</button>
+      <div class="scope-row">
+        <button id="model-day-btn" class="scope day-toggle" title="查看某一天">某日</button>
+        <input type="date" id="model-day-input" class="day-input" tabindex="-1" aria-label="选择日期">
+        <div class="scope-group">
+          <button class="scope active" data-scope="today">今日</button>
+          <button class="scope" data-scope="month">本月</button>
+          <button class="scope" data-scope="all_time">全部</button>
+        </div>
       </div>
     </div>
     <table class="model-table">
@@ -108,11 +112,15 @@
 
   <section id="panel-clients" class="models glass" role="tabpanel" hidden>
     <div class="models-head">
-      <h2 class="chart-title">客户端</h2>
-      <div class="scope-group">
-        <button class="scope active" data-scope="today">今日</button>
-        <button class="scope" data-scope="month">本月</button>
-        <button class="scope" data-scope="all_time">全部</button>
+      <h2 class="chart-title">客户端明细</h2>
+      <div class="scope-row">
+        <button id="client-day-btn" class="scope day-toggle" title="查看某一天">某日</button>
+        <input type="date" id="client-day-input" class="day-input" tabindex="-1" aria-label="选择日期">
+        <div class="scope-group">
+          <button class="scope active" data-scope="today">今日</button>
+          <button class="scope" data-scope="month">本月</button>
+          <button class="scope" data-scope="all_time">全部</button>
+        </div>
       </div>
     </div>
     <table class="model-table">

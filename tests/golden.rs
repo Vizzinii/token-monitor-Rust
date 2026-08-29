@@ -31,6 +31,9 @@ fn canonical_record() -> DeviceRecord {
                 DayTotal {
                     tokens: 10000,
                     cost: 50.0,
+                    clients: [("codex".to_string(), 10000)].into_iter().collect(),
+                    models: [("gpt-x".to_string(), 10000)].into_iter().collect(),
+                    model_costs: [("gpt-x".to_string(), 50.0)].into_iter().collect(),
                 },
             ),
             (
@@ -38,6 +41,9 @@ fn canonical_record() -> DeviceRecord {
                 DayTotal {
                     tokens: 7500,
                     cost: 37.5,
+                    clients: [("codex".to_string(), 7500)].into_iter().collect(),
+                    models: [("gpt-x".to_string(), 7500)].into_iter().collect(),
+                    model_costs: [("gpt-x".to_string(), 37.5)].into_iter().collect(),
                 },
             ),
         ]
@@ -124,9 +130,10 @@ fn golden_daily_entries_use_camel_case_fields() {
     assert!(!days.is_empty(), "golden should lock the daily shape");
     for day in days.values() {
         let day = day.as_object().unwrap();
-        assert!(day.contains_key("tokens"), "DayTotal missing tokens");
-        assert!(day.contains_key("cost"), "DayTotal missing cost");
-        assert_eq!(day.len(), 2, "DayTotal grew keys without a golden update");
+        for key in ["tokens", "cost", "clients", "models", "modelCosts"] {
+            assert!(day.contains_key(key), "DayTotal missing {key}");
+        }
+        assert_eq!(day.len(), 5, "DayTotal grew keys without a golden update");
     }
 }
 

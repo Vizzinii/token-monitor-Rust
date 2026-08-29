@@ -495,6 +495,7 @@ mod tests {
         DayTotal {
             tokens,
             cost: tokens as f64 / 100.0,
+            ..DayTotal::default()
         }
     }
 

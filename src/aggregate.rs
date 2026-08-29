@@ -32,9 +32,10 @@ pub struct DeviceRow {
 #[derive(Debug, Clone, Default)]
 pub struct Aggregate {
     pub totals: FleetPeriods,
-    /// Summed per-day trend series across all devices (v3). Follows the
-    /// allTime semantics: windows never expire, so every record contributes
-    /// regardless of freshness.
+    /// Summed per-day series across all devices (v3 totals, v4 adds the
+    /// per-day client/model breakdown). Follows the allTime semantics:
+    /// windows never expire, so every record contributes regardless of
+    /// freshness.
     pub fleet_daily: BTreeMap<String, DayTotal>,
     pub devices: Vec<DeviceRow>,
 }
@@ -68,6 +69,15 @@ pub fn aggregate_records(records: &[DeviceRecord], now_ms: i64) -> Aggregate {
             let sum = agg.fleet_daily.entry(date.clone()).or_default();
             sum.tokens += day.tokens;
             sum.cost += day.cost;
+            for (key, value) in &day.clients {
+                *sum.clients.entry(key.clone()).or_insert(0) += value;
+            }
+            for (key, value) in &day.models {
+                *sum.models.entry(key.clone()).or_insert(0) += value;
+            }
+            for (key, value) in &day.model_costs {
+                *sum.model_costs.entry(key.clone()).or_insert(0.0) += value;
+            }
         }
     }
     agg.devices.sort_by(|a, b| a.device_id.cmp(&b.device_id));
@@ -84,6 +94,9 @@ pub fn aggregate_records(records: &[DeviceRecord], now_ms: i64) -> Aggregate {
     }
     for day in agg.fleet_daily.values_mut() {
         day.cost = (day.cost * 1_000_000.0).round() / 1_000_000.0;
+        for cost in day.model_costs.values_mut() {
+            *cost = (*cost * 1_000_000.0).round() / 1_000_000.0;
+        }
     }
     agg
 }
@@ -206,20 +219,65 @@ mod tests {
         let mut b = record("host-b", "2026-08-24T09:00:00.000Z", TODAY_CLOSED, MONTH_OPEN);
         a.daily.insert(
             "2026-08-20".to_string(),
-            DayTotal { tokens: 70, cost: 0.7 },
+            DayTotal {
+                tokens: 70,
+                cost: 0.7,
+                ..DayTotal::default()
+            },
         );
         a.daily.insert(
             "2026-08-21".to_string(),
-            DayTotal { tokens: 10, cost: 0.1 },
+            DayTotal {
+                tokens: 10,
+                cost: 0.1,
+                ..DayTotal::default()
+            },
         );
         b.daily.insert(
             "2026-08-20".to_string(),
-            DayTotal { tokens: 50, cost: 0.5 },
+            DayTotal {
+                tokens: 50,
+                cost: 0.5,
+                ..DayTotal::default()
+            },
         );
         let agg = aggregate_records(&[a, b], NOW_MS);
         assert_eq!(agg.fleet_daily["2026-08-20"].tokens, 120);
         assert_eq!(agg.fleet_daily["2026-08-20"].cost, 1.2);
         assert_eq!(agg.fleet_daily["2026-08-21"].tokens, 10);
+    }
+
+    #[test]
+    fn fleet_daily_merges_day_breakdowns_across_devices() {
+        let mut a = record("host-a", "2026-08-25T09:00:00.000Z", TODAY_OPEN, MONTH_OPEN);
+        let mut b = record("host-b", "2026-08-24T09:00:00.000Z", TODAY_CLOSED, MONTH_OPEN);
+        a.daily.insert(
+            "2026-08-20".to_string(),
+            DayTotal {
+                tokens: 70,
+                cost: 0.7,
+                clients: [("codex".to_string(), 70)].into_iter().collect(),
+                models: [("gpt-x".to_string(), 70)].into_iter().collect(),
+                model_costs: [("gpt-x".to_string(), 0.7)].into_iter().collect(),
+            },
+        );
+        b.daily.insert(
+            "2026-08-20".to_string(),
+            DayTotal {
+                tokens: 50,
+                cost: 0.5,
+                clients: [("claude".to_string(), 50)].into_iter().collect(),
+                models: [("gpt-x".to_string(), 50)].into_iter().collect(),
+                model_costs: [("gpt-x".to_string(), 0.5)].into_iter().collect(),
+            },
+        );
+        let agg = aggregate_records(&[a, b], NOW_MS);
+        let day = &agg.fleet_daily["2026-08-20"];
+        assert_eq!(day.tokens, 120);
+        assert_eq!(day.clients.get("codex"), Some(&70));
+        assert_eq!(day.clients.get("claude"), Some(&50));
+        assert_eq!(day.models.get("gpt-x"), Some(&120), "same model sums across hosts");
+        assert_eq!(day.model_costs.get("gpt-x"), Some(&1.2));
     }
 
     #[test]
