@@ -9,7 +9,7 @@
 //! propagated to the shared tokscale file without touching entries the user
 //! maintains by hand there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -152,6 +152,24 @@ pub fn tokscale_custom_pricing_path() -> PathBuf {
     config_root_dir()
         .join("tokscale")
         .join(TOKSCALE_PRICING_FILENAME)
+}
+
+/// Input/output cost in USD for totals without a cache/reasoning split —
+/// trae snapshot rows and continue merge rows — priced from the same
+/// `model-pricing.json` the rest of the counter uses. Unknown models cost
+/// nothing. Tiers are ignored (those rows carry plain day sums only).
+pub(crate) fn io_cost(
+    model: &str,
+    input: i64,
+    output: i64,
+    prices: Option<&HashMap<String, ModelPrice>>,
+) -> f64 {
+    let Some(price) = prices.and_then(|prices| prices.get(model)) else {
+        return 0.0;
+    };
+    let input_per_m = price.input_cost_per_million_tokens.unwrap_or(0.0);
+    let output_per_m = price.output_cost_per_million_tokens.unwrap_or(0.0);
+    input.max(0) as f64 / 1e6 * input_per_m + output.max(0) as f64 / 1e6 * output_per_m
 }
 
 fn exe_dir() -> Option<PathBuf> {

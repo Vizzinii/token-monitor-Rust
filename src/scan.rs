@@ -8,6 +8,7 @@ use tokscale_core::{
 };
 
 use crate::config::Config;
+use crate::continue_local;
 use crate::pricing;
 use crate::record::{
     self, compute_period_windows, DayTotal, DeviceRecord, Period, SCHEMA_VERSION,
@@ -51,6 +52,10 @@ pub async fn collect_device_record(cfg: &Config) -> Result<DeviceRecord, String>
     if trae_local::apply(&mut graph, &cfg.data_dir, trae_prices.as_ref()) {
         eprintln!("[tokenmon] trae contributions replaced by local snapshot");
     }
+    // Continue (VS Code extension) keeps its own per-request usage log under
+    // ~/.continue/dev_data; tokscale has no Continue source, so merge it here
+    // (second documented local-parse exception — see continue_local.rs).
+    continue_local::apply(&mut graph, trae_prices.as_ref(), cfg.clients.as_deref());
     Ok(build_record(&graph, now, cfg))
 }
 

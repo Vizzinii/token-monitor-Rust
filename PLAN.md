@@ -13,7 +13,7 @@
 
 | 决策 | 内容 |
 |---|---|
-| 数据来源 | tokscale-core 库（git 依赖锁 fork）：`tokscale-core = { git = "https://github.com/Javis603/tokscale", rev = "59712ada85640b7aaa00d7da92ed1a15367e961b" }`，不自己解析任何客户端格式 |
+| 数据来源 | tokscale-core 库（git 依赖锁 fork）：`tokscale-core = { git = "https://github.com/Javis603/tokscale", rev = "59712ada85640b7aaa00d7da92ed1a15367e961b" }`，不自己解析任何客户端格式。例外（2026-08-29 增补，均为注入 `graph.contributions` 的本地合并）：① Trae 本地快照（`src/trae_local.rs`）；② Continue 本地活读（`src/continue_local.rs`，`~/.continue/dev_data` 的 sqlite+JSONL 双源去重）——tokscale fork 归属不明，为加 source 走 fork push + rev bump 链路不划算 |
 | 采集方式 | `generate_local_graph_report(ReportOptions)` 一次全量扫描返回按本地日历日的贡献（`contributions: Vec<DailyContribution>`），按 `date` 字符串分桶出 today/month/allTime 三窗口——无子进程、无 anchor/delta |
 | 分组粒度 | `GroupBy::ClientModel`；客户端默认 `ClientId::ALL`（可用 `--clients` 过滤） |
 | 依赖 | serde(+derive)、serde_json、chrono、ratatui、crossterm、**tokio(rt-multi-thread+macros)**（graph API 是 async fn） |

@@ -6102,6 +6102,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "ratatui",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

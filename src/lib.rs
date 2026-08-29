@@ -1,6 +1,7 @@
 pub mod aggregate;
 pub mod chart;
 pub mod config;
+pub mod continue_local;
 pub mod fleet;
 pub mod format;
 pub mod gui;

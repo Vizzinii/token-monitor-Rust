@@ -105,26 +105,11 @@ fn is_trae(c: &DailyContribution) -> bool {
     c.clients.iter().any(|cc| cc.client == CLIENT)
 }
 
-/// Cost for one model's day totals, in USD: input/output per million tokens
-/// from the same pricing file the rest of the counter uses (base tier only —
-/// the snapshot has no cache/reasoning split). Unknown models cost nothing.
-fn model_cost(
-    model: &str,
-    input: i64,
-    output: i64,
-    prices: Option<&std::collections::HashMap<String, crate::pricing::ModelPrice>>,
-) -> f64 {
-    let Some(price) = prices.and_then(|p| p.get(model)) else {
-        return 0.0;
-    };
-    let input_per_m = price.input_cost_per_million_tokens.unwrap_or(0.0);
-    let output_per_m = price.output_cost_per_million_tokens.unwrap_or(0.0);
-    input.max(0) as f64 / 1e6 * input_per_m + output.max(0) as f64 / 1e6 * output_per_m
-}
-
 /// Builds one day's contribution. The day-level totals are authoritative; the
 /// per-model rows sum to the same input/output so the models map closes over
-/// the day total (hard rule 1), and the day cost closes over the model costs.
+/// the day total (hard rule 1), and the day cost closes over the model costs
+/// (`pricing::io_cost` — base tier only, the snapshot has no cache/reasoning
+/// split).
 fn contribution(
     day: &SnapshotDay,
     prices: Option<&std::collections::HashMap<String, crate::pricing::ModelPrice>>,
@@ -157,7 +142,7 @@ fn contribution(
         let mut clients = Vec::with_capacity(day.models.len());
         let mut cost = 0.0;
         for (model, m) in &day.models {
-            let model_cost = model_cost(model, m.input, m.output, prices);
+            let model_cost = crate::pricing::io_cost(model, m.input, m.output, prices);
             cost += model_cost;
             clients.push(ClientContribution {
                 client: CLIENT.to_string(),

@@ -64,6 +64,24 @@ pub fn config_root_dir() -> PathBuf {
     }
 }
 
+/// The user's home root (`%USERPROFILE%` on Windows, `$HOME` elsewhere) —
+/// where per-user tool data such as `~/.continue` lives. An absolute `$HOME`
+/// is required off-Windows, the same guard tokscale applies against a bogus
+/// Git-Bash override. Empty when neither variable is usable; callers must
+/// treat that as "not present".
+pub fn home_root_dir() -> PathBuf {
+    if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+    } else {
+        std::env::var_os("HOME")
+            .filter(|home| Path::new(home).is_absolute())
+            .map(PathBuf::from)
+            .unwrap_or_default()
+    }
+}
+
 /// `%APPDATA%\tokenmon\devices` on Windows, `~/.config/tokenmon/devices`
 /// elsewhere — the same convention as the reference project's shared data dir,
 /// under our own app name.
