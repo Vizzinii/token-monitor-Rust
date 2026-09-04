@@ -10,13 +10,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>tokenmon</title>
   <script>
-    // Paint the saved theme before first render — no dark flash for light
-    // users (P2). Runs on <html> because body does not exist yet; app.js
-    // keeps the attribute there for the same reason.
+    // Paint the saved theme + window material before first render — no dark
+    // flash for light users, no translucent flash for opaque users (P2).
+    // Runs on <html> because body does not exist yet; app.js keeps the
+    // attributes there for the same reason.
     try {
       var s = localStorage.getItem("tokenmon.theme");
       document.documentElement.dataset.theme = s === "light" ? "light" : "dark";
-    } catch (e) { document.documentElement.dataset.theme = "dark"; }
+      var m = localStorage.getItem("tokenmon.material");
+      document.documentElement.dataset.material =
+        ["acrylic", "blur", "opaque", "mica"].indexOf(m) >= 0 ? m : "mica";
+    } catch (e) {
+      document.documentElement.dataset.theme = "dark";
+      document.documentElement.dataset.material = "mica";
+    }
   </script>
   <link rel="stylesheet" href="tokens.css">
 </head>
@@ -33,6 +40,7 @@
       <button id="scan-btn" class="btn">立即扫描</button>
       <button id="theme-btn" class="icon-btn" title="切换深浅主题" aria-label="切换深浅主题">◐</button>
       <button id="palette-btn" class="icon-btn" title="主题色" aria-label="主题色" style="font-size:14px">🎨</button>
+      <button id="material-btn" class="icon-btn" title="窗口材质" aria-label="窗口材质">❖</button>
       <div class="win-controls">
         <button id="win-min" class="win-btn" title="最小化" aria-label="最小化">─</button>
         <button id="win-max" class="win-btn" title="最大化" aria-label="最大化">□</button>
@@ -85,6 +93,7 @@
   <nav class="tabs" role="tablist">
     <button id="tab-models" class="tab active" role="tab" aria-selected="true">模型明细</button>
     <button id="tab-clients" class="tab" role="tab" aria-selected="false">客户端明细</button>
+    <button id="tab-hostdetail" class="tab" role="tab" aria-selected="false">主机明细</button>
     <button id="tab-charts" class="tab" role="tab" aria-selected="false">图表</button>
     <button id="tab-hosts" class="tab" role="tab" aria-selected="false">主机</button>
   </nav>
@@ -131,6 +140,25 @@
     </table>
   </section>
 
+  <section id="panel-hostdetail" class="models glass" role="tabpanel" hidden>
+    <div class="models-head">
+      <h2 class="chart-title">主机明细</h2>
+      <div class="scope-row">
+        <div class="scope-group">
+          <button class="scope active" data-scope="today">今日</button>
+          <button class="scope" data-scope="month">本月</button>
+          <button class="scope" data-scope="all_time">全部</button>
+        </div>
+      </div>
+    </div>
+    <table class="model-table">
+      <thead>
+        <tr><th>主机</th><th class="num">Tokens</th><th class="num">成本</th><th class="share-col">占比</th></tr>
+      </thead>
+      <tbody id="hostdetail-rows"></tbody>
+    </table>
+  </section>
+
   <section id="panel-charts" class="charts glass" role="tabpanel" hidden>
     <div class="chart-toolbar">
       <h2 class="chart-title">趋势 · <span id="chart-window-label">近 30 天</span><span id="chart-avg-label" class="chart-avg"></span></h2>
@@ -159,6 +187,18 @@
       <button class="swatch" data-accent="#ec4899" style="--swatch:#ec4899" title="蔷薇粉" aria-label="蔷薇粉"></button>
       <button class="swatch" data-accent="#8b5cf6" style="--swatch:#8b5cf6" title="紫罗兰" aria-label="紫罗兰"></button>
     </div>
+  </div>
+
+  <!-- window material picker (backdrop layers with the dark/light theme) -->
+  <div id="materials" class="palette glass" hidden>
+    <div class="palette-label">窗口材质</div>
+    <div class="material-options">
+      <button class="mat" data-material="acrylic">亚克力</button>
+      <button class="mat" data-material="blur">毛玻璃</button>
+      <button class="mat" data-material="opaque">不透明</button>
+      <button class="mat" data-material="mica">云母</button>
+    </div>
+    <div class="palette-label material-hint">不透明 + 深色即纯黑，+ 浅色即纯白；云母仅 Win11 生效</div>
   </div>
 
   <div id="tooltip" class="tooltip" hidden></div>

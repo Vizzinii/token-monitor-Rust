@@ -11,8 +11,9 @@
  *               mirror: { state: "ok"|"failed"|"off", message } },
  *     daily30: [{date:"YYYY-MM-DD", tokens, cost}],   // bars & line
  *     daily366: [...],                                 // heatmap
- *     devices: [{hostname, updated_at, expired, today_tokens, today_cost,
- *                month_tokens, month_cost}],
+ *     devices: [{hostname, updated_at, expired, today_expired, month_expired,
+ *                today_tokens, today_cost, month_tokens, month_cost,
+ *                all_time_tokens, all_time_cost}],
  *     models:  { today|month|all_time: [{model, tokens, cost}] },
  *     clients: { today|month|all_time: [{name, tokens}] } }
  *   // clients carry no cost on purpose: the store only tracks client→tokens
@@ -44,7 +45,7 @@ let activeTab = "models";
 let chartKind = "bars";
 let lastDashboard = null;
 
-const TABS = ["models", "clients", "charts", "hosts"];
+const TABS = ["models", "clients", "hostdetail", "charts", "hosts"];
 
 function switchTab(tab) {
   activeTab = tab;
@@ -57,6 +58,7 @@ function switchTab(tab) {
   if (!lastDashboard) return;
   if (tab === "models") renderModels();
   if (tab === "clients") renderClients();
+  if (tab === "hostdetail") renderHostDetail();
   if (tab === "charts") renderChart();
   if (tab === "hosts") renderHosts(lastDashboard.devices);
 }
@@ -75,6 +77,31 @@ function bindWindowControls() {
 const THEME_KEY = "tokenmon.theme";
 const ACCENT_KEY = "tokenmon.accent";
 const DEFAULT_ACCENT = "#5b9dff";
+
+/* ---------- window material: acrylic / blur / opaque / mica ---------- */
+
+const MATERIAL_KEY = "tokenmon.material";
+const MATERIALS = ["acrylic", "blur", "opaque", "mica"];
+
+/* The backdrop layers are pure CSS ([data-material] in tokens.css); this
+   only toggles the OS-side vibrancy effect behind the transparent window.
+   Either half failing degrades gracefully: with no invoke (browser/smoke
+   preview) the look is simply frosted CSS over the desktop-less page. */
+/* mica is the default: Win11's system backdrop repaints cheaply while the
+   window moves, where acrylic resamples the desktop per frame (drag flicker) */
+function applyMaterial(mat) {
+  if (!MATERIALS.includes(mat)) mat = "mica";
+  document.documentElement.dataset.material = mat;
+  document.querySelectorAll(".mat").forEach((b) => {
+    b.classList.toggle("active", b.dataset.material === mat);
+  });
+  try {
+    if (window.__TAURI__ && window.__TAURI__.core) {
+      const dark = document.documentElement.dataset.theme === "dark";
+      window.__TAURI__.core.invoke("set_window_material", { material: mat, dark });
+    }
+  } catch (e) { /* CSS-only environment */ }
+}
 
 /* accent → strong pairing: the strong tone feeds gradients and the heatmap
    top band, so it must stay chromatically close but visibly brighter */
@@ -106,6 +133,8 @@ function applyTheme() {
   const dark = saved === null ? true : saved === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("theme-btn").textContent = dark ? "☀" : "☾";
+  // mica tint tracks the OS light/dark mode, so re-apply on theme switch
+  if (document.documentElement.dataset.material === "mica") applyMaterial("mica");
   if (lastDashboard && activeTab === "charts") renderChart(); // heat band is accent/theme driven
 }
 
@@ -165,6 +194,7 @@ function initTheme() {
   });
   $("palette-btn").addEventListener("click", () => {
     $("palette").hidden = !$("palette").hidden;
+    $("materials").hidden = true;
   });
   document.querySelectorAll(".swatch").forEach((s) => {
     s.addEventListener("click", () => {
@@ -173,8 +203,20 @@ function initTheme() {
       $("palette").hidden = true;
     });
   });
+  $("material-btn").addEventListener("click", () => {
+    $("materials").hidden = !$("materials").hidden;
+    $("palette").hidden = true;
+  });
+  document.querySelectorAll(".mat").forEach((b) => {
+    b.addEventListener("click", () => {
+      localStorage.setItem(MATERIAL_KEY, b.dataset.material);
+      applyMaterial(b.dataset.material);
+      $("materials").hidden = true;
+    });
+  });
   applyTheme();
   applyAccent(localStorage.getItem(ACCENT_KEY) || DEFAULT_ACCENT);
+  applyMaterial(localStorage.getItem(MATERIAL_KEY) || "mica");
 }
 
 function switchKind(kind) {
@@ -187,6 +229,7 @@ function switchKind(kind) {
 
 $("tab-models").addEventListener("click", () => switchTab("models"));
 $("tab-clients").addEventListener("click", () => switchTab("clients"));
+$("tab-hostdetail").addEventListener("click", () => switchTab("hostdetail"));
 $("tab-charts").addEventListener("click", () => switchTab("charts"));
 $("tab-hosts").addEventListener("click", () => switchTab("hosts"));
 bindWindowControls();
@@ -254,6 +297,20 @@ function bindPanelScope(panelId, prefix, onChange) {
 }
 const modelScope = bindPanelScope("panel-models", "model", renderModels);
 const clientScope = bindPanelScope("panel-clients", "client", renderClients);
+
+/* 主机明细 owns the plain 今日/本月/全部 group only — no 某日 toggle: the
+   aggregate merges every host's daily series into fleet_daily, so a single
+   host's day breakdown cannot be served without a core change. */
+const hostScope = { scope: "today" };
+document.querySelectorAll("#panel-hostdetail .scope").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    hostScope.scope = btn.dataset.scope;
+    document.querySelectorAll("#panel-hostdetail .scope").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (lastDashboard) renderHostDetail();
+  });
+});
 
 /* ---------- kpi (rolling counters, token-monitor style) ---------- */
 
@@ -413,6 +470,7 @@ function renderDashboard(d) {
   renderStatus(d.status);
   renderChart();
   if (activeTab === "hosts") renderHosts(d.devices);
+  if (activeTab === "hostdetail") renderHostDetail();
   if (activeTab === "models") renderModels();
   if (activeTab === "clients") renderClients();
 }
@@ -495,8 +553,8 @@ function renderHosts(devices) {
     const nums = document.createElement("div");
     nums.className = "host-nums";
     nums.append(
-      hostNum("今日", fmt.format(d.today_tokens), fmtCost(d.today_cost)),
-      hostNum("本月", fmt.format(d.month_tokens), fmtCost(d.month_cost))
+      hostNum("今日 tokens", fmt.format(d.today_tokens), fmtCost(d.today_cost)),
+      hostNum("本月 tokens", fmt.format(d.month_tokens), fmtCost(d.month_cost))
     );
 
     row.append(avatar, main, nums);
@@ -504,22 +562,28 @@ function renderHosts(devices) {
   }
 }
 
+/* Three stacked lines (period label / token count / cost) mirror the KPI
+   card structure, so the big numbers read as tokens at a glance. */
 function hostNum(label, tokens, cost) {
   const cell = document.createElement("div");
   cell.className = "host-num";
+  const head = document.createElement("div");
+  head.className = "host-num-label";
+  head.textContent = label;
   const b = document.createElement("b");
   b.textContent = tokens;
   const span = document.createElement("span");
-  span.textContent = label + " · " + cost;
-  cell.append(b, span);
+  span.textContent = cost;
+  cell.append(head, b, span);
   return cell;
 }
 
 /* ---------- key tables: models (with cost) & clients (no cost) ---------- */
 
-/* Shared renderer for the by-model and by-client tables. The share bar and
-   percentage live in one stacked column so the name column keeps ~99px of
-   text width at 460px (P1-11). */
+/* Shared renderer for the by-model, by-client and host-detail tables. The
+   share bar and percentage live in one stacked column so the name column
+   keeps ~99px of text width at 460px (P1-11). A row with `muted: true`
+   renders grayed — used for hosts whose selected window has expired. */
 function renderKeyTable(tbodyId, rows, withCost, emptyText) {
   const tbody = $(tbodyId);
   tbody.innerHTML = "";
@@ -537,6 +601,7 @@ function renderKeyTable(tbodyId, rows, withCost, emptyText) {
   const totalTokens = rows.reduce((s, r) => s + r.tokens, 0);
   for (const r of rows) {
     const tr = document.createElement("tr");
+    if (r.muted) tr.className = "muted";
 
     const tdName = document.createElement("td");
     tdName.className = "model-cell";
@@ -592,6 +657,30 @@ function renderClients() {
   }
   if (!lastDashboard) return;
   renderKeyTable("client-rows", lastDashboard.clients[clientScope.scope] || [], false, "暂无客户端数据");
+}
+
+/* ---------- host detail table (今日 / 本月 / 全部, no day mode) ---------- */
+
+/* Rows come straight off the shared `devices` payload — the same data the
+   主机 cards read — but sorted here by the active scope's tokens so the
+   payload order (device_id) stays untouched and the two views stay
+   independent. Expired hosts keep their numbers, grayed per scope. */
+function renderHostDetail() {
+  if (!lastDashboard) return;
+  const scope = hostScope.scope; // "today" | "month" | "all_time"
+  const rows = (lastDashboard.devices || [])
+    .map((d) => ({
+      name: d.hostname || "?",
+      tokens: d[scope + "_tokens"],
+      cost: d[scope + "_cost"],
+      muted: scope === "today"
+        ? d.today_expired
+        : scope === "month"
+          ? d.month_expired
+          : false, // allTime never expires
+    }))
+    .sort((a, b) => b.tokens - a.tokens);
+  renderKeyTable("hostdetail-rows", rows, true, "暂无主机数据");
 }
 
 /* ---------- svg helpers ---------- */

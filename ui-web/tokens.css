@@ -106,6 +106,38 @@
   --shadow-lg: 0 22px 60px rgba(31, 41, 55, 0.16);
 }
 
+/* ---------- window material tiers ----------
+   [data-material] lives on <html> next to [data-theme], set by the inline
+   pre-paint script. acrylic/mica share the :root tier (both are system
+   composites behind the same CSS translucency); blur dials the CSS layer
+   down so the OS frosted-glass carries the look; opaque replaces every
+   translucent token with the solid equivalent — 深色即纯黑, 浅色即纯白. */
+
+[data-material="blur"] {
+  --bg: rgba(12, 14, 20, 0.34);
+  --glow-a: rgba(91, 157, 255, 0.22);
+  --glow-b: rgba(34, 211, 238, 0.14);
+}
+[data-theme="light"][data-material="blur"] {
+  --bg: rgba(246, 247, 250, 0.46);
+  --glow-a: rgba(0, 113, 227, 0.10);
+  --glow-b: rgba(16, 185, 129, 0.06);
+}
+
+[data-material="opaque"] {
+  --bg: #0c0e14;
+  --glow-a: rgba(91, 157, 255, 0.16);
+  --glow-b: rgba(34, 211, 238, 0.10);
+  /* nothing behind the panels on a solid backdrop — skip the blur cost */
+  --glass-filter: none;
+}
+[data-theme="light"][data-material="opaque"] {
+  --bg: #f6f7fa;
+  --glow-a: rgba(0, 113, 227, 0.10);
+  --glow-b: rgba(16, 185, 129, 0.07);
+  --glass-filter: none;
+}
+
 /* HarmonyOS Sans SC — bundled locally (ui-web/fonts) so the app never
    depends on a system install. Each file mirrors one font-weight step. */
 @font-face { font-family: "HarmonyOS Sans SC"; src: url("fonts/HarmonyOS_Sans_SC_Thin.ttf"); font-weight: 100; font-style: normal; }
@@ -192,6 +224,9 @@ body {
 }
 
 /* ---------- frameless drag topbar ---------- */
+/* data-tauri-drag-region (index.html) drives Tauri's start_dragging; the
+   Electron-style -webkit-app-region stays alongside it — it predates the
+   Tauri port and removing it has no known effect, so it is kept as-is. */
 .topbar {
   display: flex;
   align-items: center;
@@ -320,7 +355,8 @@ body {
 .tab {
   appearance: none; border: none; background: transparent; cursor: pointer;
   color: var(--muted); font: inherit; font-size: 12px; font-weight: 600;
-  padding: 7px 20px; border-radius: calc(var(--r-lg) - 4px);
+  padding: 7px 14px; border-radius: calc(var(--r-lg) - 4px);
+  white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease;
 }
 .tab:hover { color: var(--ink-2); }
@@ -413,6 +449,14 @@ body {
 #panel-clients .model-table th:nth-child(1) { width: 43%; }
 #panel-clients .model-table th:nth-child(2) { width: 44%; }
 #panel-clients .model-table th:nth-child(3) { width: 13%; }
+#panel-hostdetail .model-table th:nth-child(1) { width: 33%; }
+#panel-hostdetail .model-table th:nth-child(2) { width: 26%; }
+#panel-hostdetail .model-table th:nth-child(3) { width: 28%; }
+#panel-hostdetail .model-table th:nth-child(4) { width: 13%; }
+/* expired window's host row: numbers stay, but read as inactive */
+.model-table tr.muted td { color: var(--muted); }
+.model-table tr.muted .model-cell { color: var(--muted); }
+.model-table tr.muted .model-bar { opacity: 0.35; }
 .model-bar { display: block; height: 4px; border-radius: 2px; margin-bottom: 2px; background: linear-gradient(90deg, var(--accent), var(--accent-strong)); opacity: 0.85; }
 .model-pct { display: block; color: var(--muted); font-size: 10px; }
 /* 30+ rows: the header must not scroll away. Collapsed borders vanish under
@@ -450,8 +494,12 @@ body {
 .host-row .host-name { font-weight: 600; color: var(--ink); font-size: 12.5px; }
 .host-row .host-meta { font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); margin-top: 3px; line-height: 1.55; }
 .host-row .host-nums { display: flex; gap: 14px; flex: 0 0 auto; }
-.host-row .host-num b { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--ink); }
-.host-row .host-num span { font-size: 10px; color: var(--muted); }
+/* min-width + right align keeps the two columns on a shared vertical grid
+   across rows even when token counts differ in digit count */
+.host-row .host-num { min-width: 72px; text-align: right; }
+.host-row .host-num-label { font-size: 10px; color: var(--muted); }
+.host-row .host-num b { display: block; margin-top: 1px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--ink); }
+.host-row .host-num span { display: block; margin-top: 1px; font-size: 10px; color: var(--muted); }
 .host-row.expired { opacity: 0.55; }
 .host-row.expired .host-name { color: var(--muted); }
 
@@ -472,6 +520,21 @@ body {
 }
 .swatch:hover { transform: scale(1.12); }
 .swatch.active { border-color: var(--ink); }
+
+/* ---------- window material picker (stacks vertically, chips not dots) ---------- */
+#materials { flex-direction: column; align-items: flex-start; gap: 9px; }
+.material-options { display: flex; gap: 7px; }
+.mat {
+  appearance: none; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--ink-2);
+  font-family: var(--font-sans); font-size: 11.5px;
+  padding: 4px 10px;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.mat:hover { color: var(--ink); border-color: var(--ink-2); }
+.mat.active { color: var(--ink); border-color: var(--ink); background: var(--surface-3); }
+.material-hint { font-size: 10px; }
 
 /* ---------- tooltip ---------- */
 .tooltip {

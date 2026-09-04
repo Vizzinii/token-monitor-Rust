@@ -94,10 +94,18 @@ struct DeviceView {
     hostname: String,
     updated_at: String,
     expired: bool,
+    /// Per-window expiry, separate from the combined `expired` above: the
+    /// 主机明细 table grays a row only in the scope whose window has ended
+    /// (today in 今日, month in 本月; 全部 never expires).
+    today_expired: bool,
+    month_expired: bool,
     today_tokens: i64,
     today_cost: f64,
     month_tokens: i64,
     month_cost: f64,
+    /// allTime never expires, so there is no `all_time_expired`.
+    all_time_tokens: i64,
+    all_time_cost: f64,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -182,14 +190,18 @@ fn day_views(series: &TrendData) -> Vec<DayView> {
 fn device_views(devices: &[DeviceRow]) -> Vec<DeviceView> {
     devices
         .iter()
-    .map(|row| DeviceView {
-        hostname: row.hostname.clone(),
+        .map(|row| DeviceView {
+            hostname: row.hostname.clone(),
             updated_at: row.updated_at.clone(),
             expired: row.today_expired && row.month_expired,
+            today_expired: row.today_expired,
+            month_expired: row.month_expired,
             today_tokens: row.today.total_tokens,
             today_cost: row.today.cost_usd,
             month_tokens: row.month.total_tokens,
             month_cost: row.month.cost_usd,
+            all_time_tokens: row.all_time.total_tokens,
+            all_time_cost: row.all_time.cost_usd,
         })
         .collect()
 }
@@ -325,6 +337,51 @@ async fn day_detail(state: tauri::State<'_, AppState>, date: String) -> Result<D
     .map_err(|err| format!("扫描线程: {err}"))?
 }
 
+/// Switch the frameless window's backdrop material at runtime. The frontend
+/// owns the preference (localStorage `tokenmon.material`) and invokes this on
+/// startup and on every switch; the matching translucent/opaque backdrop is
+/// painted by CSS (`[data-material=...]` in tokens.css), so a failed vibrancy
+/// call only changes how much desktop shows through — the UI itself never
+/// depends on the effect being applied.
+#[tauri::command]
+fn set_window_material(
+    window: tauri::WebviewWindow,
+    material: String,
+    dark: bool,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use window_vibrancy::{
+            apply_acrylic, apply_blur, apply_mica, clear_acrylic, clear_blur, clear_mica,
+        };
+        // Vibrancy calls replace their own kind but stack across kinds (mica
+        // is a DWM system backdrop, acrylic/blur a composition attribute), so
+        // drop all three before applying — this is also what makes "opaque"
+        // leave nothing behind. Ignored results are fine: clear_mica on
+        // Windows 10 merely reports unsupported, and the CSS layer paints the
+        // matching backdrop regardless.
+        let _ = clear_mica(&window);
+        let _ = clear_acrylic(&window);
+        let _ = clear_blur(&window);
+        let applied = match material.as_str() {
+            // Acrylic first, blur as the fallback.
+            "acrylic" => apply_acrylic(&window, None).or_else(|_| apply_blur(&window, None)),
+            "blur" => apply_blur(&window, None),
+            // Mica needs Win11 22H2+; degrade through the same chain as before.
+            "mica" => apply_mica(&window, Some(dark))
+                .or_else(|_| apply_acrylic(&window, None))
+                .or_else(|_| apply_blur(&window, None)),
+            // Nothing to apply — the clears above already dropped everything.
+            "opaque" => Ok(()),
+            other => return Err(format!("未知材质 {other}")),
+        };
+        applied.map_err(|err| format!("材质 {material}: {err}"))?;
+    }
+    #[cfg(not(windows))]
+    let _ = (&window, material, dark);
+    Ok(())
+}
+
 fn build_dashboard() -> Result<(Aggregate, DashboardView), String> {
     let cfg = config::load(None, None);
     let (aggregate, pass) = fleet::scan_pass(&cfg)?;
@@ -361,20 +418,15 @@ fn build_app() -> tauri::Builder<tauri::Wry> {
             }
         }))
         .manage(AppState::default())
-        .setup(|app| {
-            // Acrylic (Windows 11) or blurred-glass fallback for the
-            // transparent frameless window; both need the translucent layers
-            // the ui-web CSS paints behind them.
-            #[cfg(windows)]
-            {
-                use tauri::Manager;
-                use window_vibrancy::{apply_acrylic, apply_blur};
-                let win = app.get_webview_window("main").expect("main window");
-                let _ = apply_acrylic(&win, None).or_else(|_| apply_blur(&win, None));
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![refresh_dashboard, day_detail])
+        // The OS-side material is NOT applied here: the frontend owns the
+        // saved preference (localStorage) and invokes `set_window_material`
+        // right after load. Applying acrylic here too would toggle the
+        // composition attribute twice at startup and fight the mica default.
+        .invoke_handler(tauri::generate_handler![
+            refresh_dashboard,
+            day_detail,
+            set_window_material
+        ])
 }
 
 pub fn run() {
@@ -443,6 +495,46 @@ mod tests {
         assert_eq!(view.level, StatusLevel::Ok);
         assert_eq!(view.mirror.state, "failed");
         assert_eq!(view.mirror.message.as_deref(), Some("occupied"));
+    }
+
+    #[test]
+    fn device_views_carry_all_time_and_per_window_expiry() {
+        let period = |tokens: i64, cost: f64| tokenmon::record::Period {
+            total_tokens: tokens,
+            cost_usd: cost,
+            ..Default::default()
+        };
+        let rows = vec![
+            DeviceRow {
+                device_id: "host-a".into(),
+                hostname: "host-a".into(),
+                updated_at: "2026-08-25T09:00:00.000Z".into(),
+                today_expired: false,
+                month_expired: false,
+                today: period(100, 1.0),
+                month: period(1_000, 10.0),
+                all_time: period(10_000, 100.0),
+            },
+            DeviceRow {
+                device_id: "host-b".into(),
+                hostname: "host-b".into(),
+                updated_at: "2026-08-24T09:00:00.000Z".into(),
+                today_expired: true,
+                month_expired: false,
+                today: period(0, 0.0),
+                month: period(500, 5.0),
+                all_time: period(5_000, 50.0),
+            },
+        ];
+        let views = device_views(&rows);
+        assert_eq!(views[0].all_time_tokens, 10_000);
+        assert_eq!(views[0].all_time_cost, 100.0);
+        assert!(!views[0].expired);
+        // today expired but month open: combined `expired` stays false while
+        // the per-window flag lets 主机明细 gray the row in 今日 only.
+        assert!(views[1].today_expired);
+        assert!(!views[1].month_expired);
+        assert!(!views[1].expired);
     }
 
     #[test]
