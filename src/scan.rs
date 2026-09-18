@@ -395,7 +395,8 @@ mod tests {
             years: vec![],
             contributions: vec![],
             time_metrics: None,
-            unpriced_submission_exclusions: vec![],
+            unpriced_submission_usage: vec![],
+            incomplete_cost_dates: Default::default(),
         };
         let rec = build_record(&graph, now_at(2026, 8, 25), &cfg);
         assert_eq!(rec.device_id, "desktop-a-3f8a2c");

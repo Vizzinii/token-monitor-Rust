@@ -379,7 +379,8 @@ mod tests {
             years: vec![],
             contributions: vec![],
             time_metrics: None,
-            unpriced_submission_exclusions: vec![],
+            unpriced_submission_usage: vec![],
+            incomplete_cost_dates: Default::default(),
         }
     }
 
