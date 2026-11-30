@@ -1,4 +1,5 @@
 pub mod aggregate;
+pub mod antigravity_local;
 pub mod chart;
 pub mod config;
 pub mod continue_local;

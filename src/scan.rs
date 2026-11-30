@@ -7,6 +7,7 @@ use tokscale_core::{
     ReportOptions, WorktreeRollup,
 };
 
+use crate::antigravity_local;
 use crate::config::Config;
 use crate::continue_local;
 use crate::pricing;
@@ -56,6 +57,11 @@ pub async fn collect_device_record(cfg: &Config) -> Result<DeviceRecord, String>
     // ~/.continue/dev_data; tokscale has no Continue source, so merge it here
     // (second documented local-parse exception — see continue_local.rs).
     continue_local::apply(&mut graph, trae_prices.as_ref(), cfg.clients.as_deref());
+    // Antigravity also writes a plain JSONL transcript of live model
+    // responses under the session brain dirs. tokscale-core only reads the
+    // sync-cache copy, so merge the live source here — but stand down if the
+    // sync cache exists, to avoid counting the same client twice.
+    antigravity_local::apply(&mut graph, trae_prices.as_ref(), cfg.clients.as_deref());
     Ok(build_record(&graph, now, cfg))
 }
 
