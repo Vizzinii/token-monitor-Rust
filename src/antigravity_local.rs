@@ -271,7 +271,9 @@ where
     }
     let mut days: BTreeMap<String, Vec<ClientContribution>> = BTreeMap::new();
     for ((date, model), (input, output, cache_read, cache_write, reasoning, messages)) in cells {
-        let cost = pricing::io_cost(&model, input, output, prices);
+        // Bucket-aware pricing: these rows carry a real cache split, so the
+        // input/output-only helper would drop the cached share of the bill.
+        let cost = pricing::bucket_cost(&model, input, output, cache_read, prices);
         days.entry(date).or_default().push(ClientContribution {
             client: CLIENT.to_string(),
             model_id: model,
@@ -446,6 +448,33 @@ mod tests {
             })
             .sum();
         assert_eq!(client_tokens, days[0].totals.tokens);
+    }
+
+    #[test]
+    fn cache_read_tokens_are_priced_not_dropped() {
+        // Live transcripts report a large cached share; pricing only
+        // input/output would under-report the bill on every cached turn.
+        let row = r#"{"step_index":2,"created_at":"2026-11-30T06:52:55Z","model":"m","input_tokens":1000000,"output_tokens":0,"cache_read_tokens":2000000}"#;
+        let value: Value = serde_json::from_str(row).unwrap();
+        let event = parse_event("sess-C", &value).unwrap();
+        let mut prices = HashMap::new();
+        prices.insert(
+            "m".to_string(),
+            ModelPrice {
+                input_cost_per_million_tokens: Some(3.0),
+                output_cost_per_million_tokens: Some(15.0),
+                cache_read_input_token_cost_per_million_tokens: Some(0.15),
+                ..Default::default()
+            },
+        );
+        let offset = FixedOffset::east_opt(8 * 3600).unwrap();
+        let days = group_by_day_in(&[event], Some(&prices), &offset);
+        // 1M input × $3/M + 2M cache read × $0.15/M = $3.30
+        assert!((days[0].totals.cost - 3.3).abs() < 1e-9, "day cost {}", days[0].totals.cost);
+        assert!(
+            (days[0].clients[0].cost - 3.3).abs() < 1e-9,
+            "client row must carry the same cost"
+        );
     }
 
     #[test]

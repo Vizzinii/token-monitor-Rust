@@ -172,6 +172,40 @@ pub(crate) fn io_cost(
     input.max(0) as f64 / 1e6 * input_per_m + output.max(0) as f64 / 1e6 * output_per_m
 }
 
+/// Cost in USD for a row that carries a real cache split. The live Antigravity
+/// transcripts report `input_tokens`, `output_tokens` and `cache_read_tokens`
+/// as disjoint buckets, so pricing only input/output silently drops the cached
+/// share — on long cached sessions that is most of the bytes. Rows without a
+/// split (trae snapshot, continue merge) keep using `io_cost`.
+///
+/// A model without a cache-read price is charged nothing for that bucket, the
+/// same "unknown price costs zero" rule as `io_cost`. Tiers above 128k/200k are
+/// ignored: these rows carry no per-request context length to key them on.
+///
+/// `cache_write` and `reasoning` are deliberately absent from the signature:
+/// the Antigravity transcripts emit neither field (their `thinking` member is
+/// chain-of-thought text, not a token count, and thinking tokens are already
+/// included in `output_tokens`). Adding unused zero-valued parameters would
+/// only suggest the data exists.
+pub(crate) fn bucket_cost(
+    model: &str,
+    input: i64,
+    output: i64,
+    cache_read: i64,
+    prices: Option<&HashMap<String, ModelPrice>>,
+) -> f64 {
+    let Some(price) = prices.and_then(|prices| prices.get(model)) else {
+        return 0.0;
+    };
+    let per_m = |tokens: i64, unit: Option<f64>| tokens.max(0) as f64 / 1e6 * unit.unwrap_or(0.0);
+    per_m(input, price.input_cost_per_million_tokens)
+        + per_m(output, price.output_cost_per_million_tokens)
+        + per_m(
+            cache_read,
+            price.cache_read_input_token_cost_per_million_tokens,
+        )
+}
+
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
@@ -537,6 +571,41 @@ fn temp_dir(name: &str) -> PathBuf {
         assert!(!json.contains("null"));
         let key = serde_json::from_str::<ModelPricingFile>(&json).unwrap();
         assert_eq!(value, key, "roundtrip");
+    }
+
+    #[test]
+    fn bucket_cost_prices_cache_read_share() {
+        // 1M input × $3/M + 2M cache read × $0.15/M. Pricing only input/output
+        // (the old io_cost path) would report $3.00 and drop the cache share.
+        let mut prices = HashMap::new();
+        prices.insert(
+            "m".to_string(),
+            ModelPrice {
+                input_cost_per_million_tokens: Some(3.0),
+                output_cost_per_million_tokens: Some(15.0),
+                cache_read_input_token_cost_per_million_tokens: Some(0.15),
+                ..Default::default()
+            },
+        );
+        let cost = bucket_cost("m", 1_000_000, 0, 2_000_000, Some(&prices));
+        assert!((cost - 3.3).abs() < 1e-9, "got {cost}, want 3.3");
+        assert!(
+            cost > io_cost("m", 1_000_000, 0, Some(&prices)),
+            "cache read must add to the bill"
+        );
+    }
+
+    #[test]
+    fn bucket_cost_without_cache_price_charges_nothing_for_cache_read() {
+        let mut prices = HashMap::new();
+        prices.insert("m".to_string(), price(2.0));
+        let cost = bucket_cost("m", 1_000_000, 0, 5_000_000, Some(&prices));
+        assert!((cost - 2.0).abs() < 1e-9, "unpriced cache bucket costs zero");
+    }
+
+    #[test]
+    fn bucket_cost_of_unknown_model_is_zero() {
+        assert_eq!(bucket_cost("nope", 1_000_000, 1_000_000, 1_000_000, None), 0.0);
     }
 
     #[test]
